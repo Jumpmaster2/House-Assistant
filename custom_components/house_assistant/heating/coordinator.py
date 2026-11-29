@@ -165,6 +165,7 @@ from .logic.ai_policy import (
     humid_issue,
     next_interval_hours,
     overheat_issue,
+    overshoot_feedback,
     update_stable_count,
 )
 from .logic.ai_schema import (
@@ -1120,7 +1121,13 @@ class HeatingCoordinator(DataUpdateCoordinator[int]):
         run_hours = (ts - area.on_since) / 3600 if (not turned_on and area.on_since) else 0.0
         if area.learner is not None:
             area.learner.on_switch(
-                ts, area.temp, turned_on, run_hours, pipe_active=self.pipe_active(area)
+                ts,
+                area.temp,
+                turned_on,
+                run_hours,
+                pipe_active=self.pipe_active(area),
+                overshoot_factor=area.params.overshoot_factor,
+                sample=self._learning_sample(area, ts),
             )
         area.on_since = ts if turned_on else None
         area.off_at = None if turned_on else ts
@@ -1988,6 +1995,9 @@ class HeatingCoordinator(DataUpdateCoordinator[int]):
             area.status = AreaStatus.ACTUATOR_UNAVAILABLE
         self._handle_events(area, ts, window_open_since, temp_before)
 
+        # Observe disturbances before a switch callback can finish an event.
+        area.learner.add_sample(self._learning_sample(area, ts))
+
         if area.switch_available and decision.want_on == area.switch_on:
             self._command_done(area)
         elif (
@@ -1997,26 +2007,29 @@ class HeatingCoordinator(DataUpdateCoordinator[int]):
         ):
             await self._switch(area, decision.want_on, ts)
 
-        area.learner.add_sample(
-            Sample(
-                ts,
-                area.temp,
-                area.switch_on,
-                self.outdoor_temp,
-                self.pv_assumed,
-                area.airing or area.temp is None,
-                pv_unknown=self.pv_kw is None,
-                window_open=area.window_open,
-                opening=area.opening,
-                draft=area.draft,
-                pipe_active=self.pipe_active(area),
-                pipe_rate_kph=self._pipe_rate(area),
-            )
-        )
         # The virtual room first: on the first tick of a day it starts at the real
         # temperature even if the circuit is running at that moment.
         self._track_virtual(area, minutes, target)
         self._count(area, minutes, target, ts)
+
+    def _learning_sample(self, area: Area, ts: float) -> Sample:
+        """The same room/environment snapshot for periodic and switch-event learning."""
+        return Sample(
+            ts,
+            area.temp,
+            area.switch_on,
+            self.outdoor_temp,
+            self.pv_assumed,
+            area.airing or area.temp is None,
+            pv_unknown=self.pv_kw is None,
+            window_open=area.window_open,
+            opening=area.opening,
+            draft=area.draft,
+            pipe_active=self.pipe_active(area),
+            pipe_rate_kph=self._pipe_rate(area),
+            humidity=area.humidity,
+            sun_factor=area.params.sun_factor,
+        )
 
     def _handle_events(
         self, area: Area, ts: float, open_since: float | None, temp_before: float | None
@@ -2910,6 +2923,7 @@ class HeatingCoordinator(DataUpdateCoordinator[int]):
                         "sun": r(model.s, 3),
                         "overshoot_k": r(area.learner.overshoot.value),
                         "overshoot_per_h": r(area.learner.overshoot_rate.value, 3),
+                        "last_overshoot": overshoot_feedback(area.learner.last_overshoot),
                         "dead_time_min": r(area.learner.dead_time.value / 60, 0),
                         "recovery_min": r(area.learner.recovery.value / 60, 0),
                         "recovery_model": _recovery_model_payload(area.learner),

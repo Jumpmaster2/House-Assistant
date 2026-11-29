@@ -329,3 +329,36 @@ async def test_live_topology_with_distinct_weights():
     assert all("pipe" not in a for a in payload["areas"][1:])
     assert all(a["pipes_through"] == ["Wohnbereich"] for a in payload["areas"][1:4])
     assert "Abstellkammer" not in str(target["pipe"])
+
+
+def test_learning_snapshot_passes_room_humidity_and_scaled_sun():
+    c = _coordinator()
+    area = c.areas["plain"]
+    area.humidity = 57.0
+    area.params.sun_factor = 1.4
+    c.pv_kw = 1.0
+    sample = c._learning_sample(area, 1000)
+    assert sample.humidity == 57.0
+    assert sample.sun_factor == 1.4 and sample.pv_kw == 1.0
+    area.learner.on_switch(1000, 21.5, False, 2, sample=sample)
+    assert area.learner.track_off is None  # significant room solar gain
+
+
+async def test_check_includes_clean_expected_and_real_peak():
+    c = _coordinator()
+    area = c.areas["plain"]
+    area.learner.last_overshoot = {
+        "ts": 1234,
+        "expected_peak": 21.5,
+        "real_peak": 20.98,
+        "error_k": -0.52,
+    }
+    await c._run_check()
+    payload = json.loads(c._ai_call.call_args.args[2])
+    assert payload["areas"][2]["learned"]["last_overshoot"] == {
+        "expected_peak": 21.5,
+        "real_peak": 20.98,
+        "error_k": -0.52,
+    }
+    assert "overshoot_factor" in payload["areas"][2]["params"]
+    assert "last_overshoot" not in payload["areas"][2]["params"]

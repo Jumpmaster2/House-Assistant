@@ -221,8 +221,11 @@ def test_explicitly_disabled_pipe_samples_are_identical():
         new.add_sample(replace(sample, pipe_active=False, pipe_rate_kph=0.0))
     assert old.as_dict() == new.as_dict()
     assert old.model.n_cool > 0
-    # Snapshot produced with the committed learner before the correction:
-    snapshot = json.dumps(old.as_dict(), sort_keys=True).encode()
+    # Keep the pre-correction thermal snapshot, omitting only new overshoot metadata.
+    legacy = old.as_dict()
+    legacy.pop("overshoot_model_version")
+    legacy.pop("last_overshoot")
+    snapshot = json.dumps(legacy, sort_keys=True).encode()
     assert (
         hashlib.sha256(snapshot).hexdigest()
         == "26fc17dcadc35482380f032ea0ffb1bb3926cdf0f06b104e8aa2c01441347386"

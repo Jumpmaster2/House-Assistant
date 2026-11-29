@@ -10,9 +10,8 @@ Two kinds of learners are combined:
   pipe_gain * pipe_factor * sum(weight * source_on); this term is not fitted by RLS.
   Learning subtracts its sample mean from the observed rate unless it dominates
   the observation or the window includes unmodelled residual heat after source-off.
-* Event learners (exponentially weighted means) for the dead time after
-  switching on, the overshoot after switching off and the recovery time after
-  airing.
+* Event learners: exponentially weighted means for dead time and recovery after
+  airing, and bounded prediction-error feedback for residual heat after switch-off.
 * ``RecoveryModel``: least squares estimate of how the recovery after airing
   depends on the airing itself (how far the room fell, how long cold air touched
   walls and floor). Draft and cross ventilation cool faster and deeper; both
@@ -29,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ...core.store_validation import checked, dataclass_schema, number, optional, required_mapping
+from .peaks import PEAK_PASSED_K, PEAK_STALL_RISE_K, peak_quiet, peak_stalled
 from .physics import clamp
 
 # Bounds keep a learner from drifting into nonsense if a sensor misbehaves.
@@ -44,8 +44,16 @@ RECOVERY_BOUNDS = (0.0, 4 * 3600.0)  # s
 RISE_K = 0.1  # K above the minimum: a rise may have started (one sensor step)
 RISE_CONFIRM_K = 0.2  # K above the minimum: the rise is real, not sensor noise
 RISE_CONFIRM_S = 5 * 60  # s a single step has to last to count as a real rise
-PEAK_PASSED_K = 0.15  # K below the highest temperature after switch-off: overshoot is over
-MIN_RUN_H = 0.25  # h; shorter runs are rated as if they had lasted this long
+MIN_RUN_H = 0.25  # h; diagnostic legacy rate only (not used for prediction)
+OVERSHOOT_MODEL_VERSION = 2
+OVERSHOOT_MIGRATION_MAX_K = 0.3  # conservative ceiling for unfiltered legacy learning
+OVERSHOOT_ALPHA = 0.5  # correct systematic prediction errors within a few clean cycles
+OVERSHOOT_MAX_ERROR_K = 0.3  # Huber limit: one event changes the ceiling by at most 0.15 K
+OVERSHOOT_MIN_EXPOSURE = 0.5  # avoid amplifying short-run disturbances by division
+SHOWER_RH_RISE = 5.0  # relative humidity percentage points
+SHOWER_WINDOW_S = 15 * 60.0
+OVERSHOOT_SUN_PV_KW = 0.3  # ignore tiny PV readings
+OVERSHOOT_SUN_GAIN_KPH = 0.05  # learned, scaled solar gain must also be significant
 # A recovery cut short by heating while the room was still warming up only says the
 # true value is larger than the time waited. Counting it a little longer lets the
 # estimate grow in that direction at all; a room that was not warming up says nothing.
@@ -56,7 +64,7 @@ RECOVERY_MIN_S = 120.0  # a room "recovered" sooner never showed the airing: no 
 SAMPLE_INTERVAL = 15 * 60  # s between model updates
 RATE_WINDOW = 60 * 60  # s window used to compute dT/dt
 EDGE = 5 * 60  # s averaged at both ends of the window (sensor quantisation)
-MAX_RUN_HOURS_FOR_OVERSHOOT = 3.0
+MAX_RUN_HOURS_FOR_OVERSHOOT = 3.0  # legacy rate diagnostic only
 TRACK_TIMEOUT = 4 * 3600.0
 # Pipe transport delay/residual heat is not measured. Reject the first 20 min
 # after a source was last seen on, rather than blocking learning for four hours.
@@ -353,6 +361,8 @@ class Sample:
     draft: bool = False  # draft through windows open in other rooms
     pipe_active: bool = False  # actual source state, also when gain/factor is zero
     pipe_rate_kph: float = 0.0  # configured gain * factor * weighted active sources
+    humidity: float | None = None  # room relative humidity in percent
+    sun_factor: float = 1.0  # controller scale of the learned solar coefficient
 
 
 @dataclass
@@ -360,7 +370,9 @@ class AreaLearner:
     """All learned values of one area plus the trackers that produce them."""
 
     model: ThermalModel = field(default_factory=ThermalModel)
-    overshoot: Ewma = field(default_factory=lambda: Ewma(0.3))
+    overshoot: Ewma = field(default_factory=lambda: Ewma(0.3))  # saturated residual heat in K
+    overshoot_model_version: int = OVERSHOOT_MODEL_VERSION
+    last_overshoot: dict[str, float] | None = None  # last clean expected/observed peak, for AI
     overshoot_rate: Ewma = field(default_factory=lambda: Ewma(0.3))
     dead_time: Ewma = field(default_factory=lambda: Ewma(1800.0))
     recovery: Ewma = field(default_factory=lambda: Ewma(1800.0))
@@ -389,6 +401,8 @@ class AreaLearner:
             "model": self.model.as_dict(),
             "overshoot": self.overshoot.as_dict(),
             "overshoot_rate": self.overshoot_rate.as_dict(),
+            "overshoot_model_version": self.overshoot_model_version,
+            "last_overshoot": self.last_overshoot,
             "dead_time": self.dead_time.as_dict(),
             "recovery": self.recovery.as_dict(),
             "recovery_model": self.recovery_model.as_dict(),
@@ -422,14 +436,31 @@ class AreaLearner:
         learner.track_recovery = data.get("track_recovery")
         learner.track_airing = data.get("track_airing")
         learner.pipe_last_on = data.get("pipe_last_on")
+        learner.last_overshoot = data.get("last_overshoot")
+        learner.overshoot.value = clamp(learner.overshoot.value, *OVERSHOOT_BOUNDS)
+        if data.get("overshoot_model_version", 1) < OVERSHOOT_MODEL_VERSION:
+            # Unfiltered legacy estimates: use the smaller mean/rate estimate at one
+            # dead time, capped at the start value. Retain the rate/count for diagnosis.
+            ceiling = learner.overshoot.value
+            if learner.overshoot_rate.count:
+                rate = clamp(learner.overshoot_rate.value, *OVERSHOOT_RATE_BOUNDS)
+                ceiling = min(ceiling, rate * learner._saturation_hours())
+            learner.overshoot.value = min(ceiling, OVERSHOOT_MIGRATION_MAX_K)
         return learner
 
     # ---------- derived values ----------
 
     def expected_overshoot(self, run_hours: float, factor: float = 1.0) -> float:
         """Overshoot expected if the circuit is switched off now."""
-        hours = clamp(run_hours, 0.0, MAX_RUN_HOURS_FOR_OVERSHOOT)
-        return max(0.0, self.overshoot_rate.value * hours * factor)
+        # The sensor's learned value is the robust residual-heat ceiling. Heating
+        # beyond one dead time cannot store more heat in this saturating model.
+        return max(0.0, self.overshoot.value * self._exposure(run_hours) * factor)
+
+    def _saturation_hours(self) -> float:
+        return clamp(self.dead_time.value, *DEAD_TIME_BOUNDS) / 3600.0
+
+    def _exposure(self, run_hours: float) -> float:
+        return clamp(run_hours / self._saturation_hours(), 0.0, 1.0)
 
     def recovery_s(self, temp: float | None = None) -> float:
         """Recovery expected if the windows were closed now.
@@ -467,6 +498,8 @@ class AreaLearner:
         run_hours: float,
         *,
         pipe_active: bool = False,
+        overshoot_factor: float = 1.0,
+        sample: Sample | None = None,
     ) -> None:
         """Call when the circuit was switched on or off."""
         if pipe_active:
@@ -474,21 +507,44 @@ class AreaLearner:
         if temp is None or self._pipe_disturbed(ts):
             self.track_on = self.track_off = None
             return
+        disturbed = sample is not None and self._overshoot_disturbed(sample)
+        if disturbed:
+            self.track_off = None
         if turned_on:
-            # The controller switches on once the peak has passed: that is a valid sample.
+            # A restart can end a clean, stalled peak without a measurable fall.
             t = self.track_off
+            if t is not None:
+                self._follow_off_peak(t, temp, ts)
             if (
                 t is not None
                 and ts - t["start"] <= TRACK_TIMEOUT
-                and temp <= t["max"] - PEAK_PASSED_K + EPS
+                and (
+                    temp <= t["max"] - PEAK_PASSED_K + EPS
+                    or peak_quiet(ts, t.get("last_rise", t["start"]), self.dead_time.value)
+                )
             ):
-                self._add_overshoot(t)
+                self._add_overshoot(t, ts)
             self.track_on = {"start": ts, "min": temp}
             self.track_off = None
         else:
             if self.track_on is not None:
                 self._confirm_dead_time(self.track_on, ts, temp)
-            self.track_off = {"start": ts, "t_off": temp, "max": temp, "run_h": run_hours}
+            expected = self.expected_overshoot(run_hours)
+            self.track_off = (
+                None
+                if disturbed
+                else {
+                    "start": ts,
+                    "t_off": temp,
+                    "max": temp,
+                    "run_h": run_hours,
+                    "last_rise": ts,
+                    "rise_max": temp,
+                    "exposure": self._exposure(run_hours),
+                    "expected_base": expected,
+                    "expected": expected * overshoot_factor,
+                }
+            )
             self.track_on = None
 
     def on_window_closed(
@@ -564,6 +620,8 @@ class AreaLearner:
     def add_sample(self, sample: Sample) -> list[str]:
         """Feed one tick. Returns names of values that changed."""
         changed: list[str] = []
+        if self._overshoot_disturbed(sample):
+            self.track_off = None
         self.samples.append(sample)
         if sample.pipe_active:
             self.pipe_last_on = sample.ts
@@ -656,17 +714,20 @@ class AreaLearner:
                 changed.append("dead_time")
         if self.track_off is not None:
             t = self.track_off
+            self._follow_off_peak(t, temp, s.ts)
             peak_passed = temp <= t["max"] - PEAK_PASSED_K + EPS
-            if s.valve and not peak_passed:
-                self.track_off = None
-            elif peak_passed:
-                self._add_overshoot(t)
+            quiet = peak_quiet(s.ts, t.get("last_rise", t["start"]), self.dead_time.value)
+            stalled = peak_stalled(
+                s.ts, t["start"], t.get("last_rise", t["start"]), self.dead_time.value
+            )
+            if s.ts - t["start"] > TRACK_TIMEOUT:
+                self.track_off = None  # never settled (sun, people): not a heating peak
+            elif peak_passed or stalled or (s.valve and quiet):
+                self._add_overshoot(t, s.ts)
                 self.track_off = None
                 changed.append("overshoot")
-            elif s.ts - t["start"] > TRACK_TIMEOUT:
-                self.track_off = None  # never fell again (sun, people): not a heating peak
-            else:
-                t["max"] = max(t["max"], temp)
+            elif s.valve:
+                self.track_off = None  # still rising: the next run censors this peak
         return changed
 
     def _confirm_dead_time(self, t: dict[str, float], ts: float, temp: float | None = None) -> bool:
@@ -678,13 +739,63 @@ class AreaLearner:
         self.dead_time.add(clamp((ts if rise is None else rise) - t["start"], *DEAD_TIME_BOUNDS))
         return True
 
-    def _add_overshoot(self, t: dict[str, float]) -> None:
+    @staticmethod
+    def _follow_off_peak(t: dict[str, float], temp: float, ts: float) -> None:
+        """Accumulate small rises without treating each 0.01 K jitter as progress."""
+        if temp - t.get("rise_max", t["max"]) >= PEAK_STALL_RISE_K - EPS:
+            t["last_rise"] = ts
+            t["rise_max"] = temp
+        t["max"] = max(t["max"], temp)
+
+    def _overshoot_disturbed(self, s: Sample) -> bool:
+        """Reject the whole peak, including excluded ticks and missing temperatures."""
+        if s.excluded or s.window_open or s.draft or s.pipe_active:
+            return True
+        if (
+            s.pv_kw >= OVERSHOOT_SUN_PV_KW
+            and self.model.s * s.sun_factor * s.pv_kw >= OVERSHOOT_SUN_GAIN_KPH
+        ):
+            return True
+        if s.humidity is not None:
+            return any(
+                p.humidity is not None and s.humidity - p.humidity >= SHOWER_RH_RISE
+                for p in self.samples
+                if 0 <= s.ts - p.ts <= SHOWER_WINDOW_S
+            )
+        return False
+
+    def _add_overshoot(self, t: dict[str, float], ts: float) -> None:
         over = clamp(t["max"] - t["t_off"], *OVERSHOOT_BOUNDS)
-        self.overshoot.add(over)
-        # Short runs are rated as if they had lasted MIN_RUN_H: a rate learned too large
-        # shortens every run, and the rate must still be able to come down.
+        exposure = t.get("exposure", self._exposure(t.get("run_h", 0.0)))
+        expected_base = t.get("expected_base", self.overshoot.value * exposure)
+        # Learn the physical ceiling independently of the AI's overshoot_factor.
+        # Huber feedback bounds a single event, including short runs, to 0.15 K.
+        error = (over - expected_base) / max(exposure, OVERSHOOT_MIN_EXPOSURE)
+        self.overshoot.value = clamp(
+            self.overshoot.value
+            + OVERSHOOT_ALPHA * clamp(error, -OVERSHOOT_MAX_ERROR_K, OVERSHOOT_MAX_ERROR_K),
+            *OVERSHOOT_BOUNDS,
+        )
+        self.overshoot.count += 1
+        # Retain the legacy rate as a bounded diagnostic, never as prediction input.
         run_h = clamp(t.get("run_h", 0.0), MIN_RUN_H, MAX_RUN_HOURS_FOR_OVERSHOOT)
-        self.overshoot_rate.add(clamp(over / run_h, *OVERSHOOT_RATE_BOUNDS))
+        rate = clamp(over / run_h, *OVERSHOOT_RATE_BOUNDS)
+        self.overshoot_rate.value = clamp(
+            self.overshoot_rate.value
+            + OVERSHOOT_ALPHA
+            * clamp(
+                rate - self.overshoot_rate.value, -OVERSHOOT_MAX_ERROR_K, OVERSHOOT_MAX_ERROR_K
+            ),
+            *OVERSHOOT_RATE_BOUNDS,
+        )
+        self.overshoot_rate.count += 1
+        expected = t.get("expected", expected_base)
+        self.last_overshoot = {
+            "ts": ts,
+            "expected_peak": t["t_off"] + expected,
+            "real_peak": t["max"],
+            "error_k": over - expected,
+        }
 
     def _track_recovery(self, s: Sample) -> list[str]:
         if self.track_recovery is None or s.temp is None:
