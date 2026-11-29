@@ -7,15 +7,17 @@ from enum import StrEnum
 from typing import Any
 
 from ...core.store_validation import checked, checked_fields, dataclass_schema
+from .peaks import (
+    PEAK_CARRY_MAX_S,
+    PEAK_PASSED_K,
+    PEAK_STALL_RISE_K,
+    peak_quiet,
+    peak_stalled,
+)
 
 FROST_HYSTERESIS = 0.5  # K above the frost limit before frost protection ends
 RECOVERED_MARGIN = 0.1  # K below the temperature before airing counts as recovered
 FORCE_ON_BELOW = 1.0  # K below target: heat regardless of predictions
-PEAK_PASSED_K = 0.15  # K below the highest temperature since switch-off: overshoot has arrived
-# The overshoot expected at switch-off is forgotten after this at the latest. It ends
-# earlier once the temperature falls again; the peak comes several dead times after
-# the switch-off, so the limit is not tied to the dead time.
-PEAK_CARRY_MAX_S = 4 * 3600.0
 FLOOR_PULSE_PERIOD_S = 3600.0  # the floor pulses of a visit: run time per hour
 EPS = 1e-6  # tolerance for comparing sensor values in 0.1 K steps (21.0 - 0.1 > 20.9)
 
@@ -127,6 +129,8 @@ class AreaRuntime:
     carry_peak: float | None = None  # expected peak after switch-off, until it has arrived
     carry_max: float | None = None  # highest temperature seen since switch-off
     carry_since: float | None = None
+    carry_last_rise: float | None = None  # time of the last meaningful new maximum
+    carry_rise_max: float | None = None  # reference for cumulative small sensor steps
     events: list[str] = field(default_factory=list)
 
     # Not stored and not restored: after a restart a stale peak must not start a carry
@@ -268,12 +272,13 @@ def _update_window(
     return True
 
 
-def _update_carry(data: ControlInput, rt: AreaRuntime) -> None:
-    """Keep the overshoot expected at switch-off until the temperature falls again.
+def _update_carry(
+    data: ControlInput, params: ControlParams, learned: LearnedValues, rt: AreaRuntime
+) -> None:
+    """Keep residual heat until its peak passes or evidently fails to arrive.
 
-    Without it the switch-on prediction starts from the current temperature, which is
-    below target by the very overshoot the switch-off counted on, and the circuit would
-    come back after the minimum off time while the floor is still delivering heat.
+    Initially the floor may still deliver heat. Once its maximum stalls, a phantom
+    peak must not keep a cold room waiting through the four-hour absolute limit.
     """
     if data.switch_on:
         rt.was_on = True
@@ -283,13 +288,37 @@ def _update_carry(data: ControlInput, rt: AreaRuntime) -> None:
         rt.was_on = False
         rt.carry_peak = rt.last_peak
         rt.carry_max = data.temp
-        rt.carry_since = data.now
+        rt.carry_since = (
+            data.last_switch_change
+            if data.last_switch_change is not None and data.last_switch_change <= data.now
+            else data.now
+        )
+        rt.carry_last_rise = rt.carry_since
+        rt.carry_rise_max = data.temp
         rt.last_peak = None
-    if rt.carry_peak is None or data.temp is None:
+    if rt.carry_peak is None:
         return
-    rt.carry_max = data.temp if rt.carry_max is None else max(rt.carry_max, data.temp)
     expired = rt.carry_since is None or data.now - rt.carry_since >= PEAK_CARRY_MAX_S
-    if expired or data.temp - rt.carry_max <= -PEAK_PASSED_K + EPS:
+    if expired:
+        rt.carry_peak = None
+        return
+    if data.temp is None:
+        return
+    # Older stores lack the progress fields; retain their original switch-off time.
+    if rt.carry_last_rise is None:
+        rt.carry_last_rise = rt.carry_since
+    if rt.carry_rise_max is None:
+        rt.carry_rise_max = rt.carry_max if rt.carry_max is not None else data.temp
+    if data.temp - rt.carry_rise_max >= PEAK_STALL_RISE_K - EPS:
+        rt.carry_last_rise = data.now
+        rt.carry_rise_max = data.temp
+    rt.carry_max = data.temp if rt.carry_max is None else max(rt.carry_max, data.temp)
+    stalled = peak_stalled(data.now, rt.carry_since, rt.carry_last_rise, learned.dead_time_s)
+    # A cold room must not wait another dead time for an already stalled phantom peak.
+    cold_stall = data.temp < data.target - params.hysteresis_on and peak_quiet(
+        data.now, rt.carry_last_rise, learned.dead_time_s
+    )
+    if stalled or cold_stall or data.temp - rt.carry_max <= -PEAK_PASSED_K + EPS:
         rt.carry_peak = None
 
 
@@ -419,7 +448,7 @@ def step(
     """Decide whether the circuit of one area should be on."""
     rt.events.clear()
     may_switch = _may_switch(data, settings)
-    _update_carry(data, rt)
+    _update_carry(data, params, learned, rt)
     recovering = _update_window(data, params, learned, rt)
 
     if data.temp is None:

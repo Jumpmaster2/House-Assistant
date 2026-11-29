@@ -143,3 +143,12 @@ def humid_issue(humid_min: float, mould_min: float, minutes: float) -> bool:
     if minutes <= 0:
         return False
     return mould_min >= 30 or humid_min >= HUMID_SHARE * minutes
+
+
+def overshoot_feedback(last: dict[str, float] | None) -> dict[str, float] | None:
+    """Expose the last clean peak prediction error without adding a policy parameter."""
+    if last is None:
+        return None
+    return {
+        key: round(last[key], 3) for key in ("expected_peak", "real_peak", "error_k") if key in last
+    }

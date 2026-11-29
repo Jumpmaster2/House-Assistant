@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0b24 (2026-11-29)
+
+### Fixed
+
+- Forget residual heat peaks that fail to arrive once the observed maximum stalls for a learned dead time, allowing cold rooms to heat again; keep the early end after a temperature fall and the four-hour absolute limit.
+- Saturate predicted overshoot at one learned dead time, with bounded feedback from clean observed peaks and a conservative migration of legacy learning. Long heating runs no longer multiply an inflated short-run rate.
+- Discard overshoot events disturbed by windows, drafts, recovery, rapid room humidity rises, significant solar gain or pipe heat. The AI check now sees the last expected and observed peak and its error.
+
 ## 1.0.0b23 (2026-11-24)
 
 ### Added
