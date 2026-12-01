@@ -830,3 +830,57 @@ async def test_heating_day_with_a_too_warm_room_still_protects(
     await _summer_noon(hass, freezer, heating_entity=HEATING_DAY, room={"temperature_sensor": ROOM})
     await advance(hass, freezer, 15 * 60)
     assert len(calls["set_cover_position"]) == 1
+
+
+async def test_follow_up_does_not_close_during_override(
+    hass: HomeAssistant, base_states, calls, freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.move_to("2026-12-15 16:55:00+01:00")
+    await setup_entry(hass, make_entry())
+    await advance(hass, freezer, 10 * 60)
+    assert len(calls["close_cover"]) == 1
+    set_cover(hass, 0)
+    await hass.async_block_till_done()
+    await advance(hass, freezer, 20)
+    set_cover(hass, 0, state="opening")
+    set_cover(hass, 40)
+    await hass.async_block_till_done()
+    assert hass.states.get(OVERRIDE).state == "on"
+    hass.states.async_set(CONTACT, "on")
+    await hass.async_block_till_done()
+    await advance(hass, freezer, 4, step=1)
+    hass.states.async_set(CONTACT, "off")
+    await hass.async_block_till_done()
+    await advance(hass, freezer, 6, step=1)
+    assert len(calls["close_cover"]) == 1
+
+
+async def test_user_takes_over_own_movement_cancels_retry(
+    hass: HomeAssistant, base_states, calls, freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.move_to("2026-12-15 16:55:00+01:00")
+    await setup_entry(hass, make_entry(verify_after=90))
+    await advance(hass, freezer, 6 * 60)
+    assert len(calls["close_cover"]) == 1
+    set_cover(hass, 80, state="closing")
+    await hass.async_block_till_done()
+    set_cover(hass, 75, state="opening", context=Context(user_id="user"))
+    await hass.async_block_till_done()
+    assert hass.states.get(OVERRIDE).state == "on"
+    await advance(hass, freezer, 120)
+    assert len(calls["close_cover"]) == 1
+    assert engine_of(hass).windows[WINDOW_ID].last_reason.get("code") != "cover_retry"
+
+
+async def test_ordinary_report_during_own_movement_keeps_retry(
+    hass: HomeAssistant, base_states, calls, freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.move_to("2026-12-15 16:55:00+01:00")
+    await setup_entry(hass, make_entry(verify_after=90))
+    await advance(hass, freezer, 6 * 60)
+    assert len(calls["close_cover"]) == 1
+    set_cover(hass, 80, state="closing", context=Context(parent_id="automation"))
+    await hass.async_block_till_done()
+    assert hass.states.get(OVERRIDE).state == "off"
+    await advance(hass, freezer, 120)
+    assert len(calls["close_cover"]) >= 2

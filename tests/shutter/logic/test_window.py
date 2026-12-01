@@ -167,9 +167,17 @@ def test_evening_run_for_window_not_in_vacation_simulation() -> None:
     assert w.evening(replace(RULES, vacation=False), replace(EVENING, vacation=True))
 
 
-def test_follow_up_closes_in_the_evening_regardless_of_override() -> None:
+def test_follow_up_respects_override() -> None:
     s = replace(EVENING, override=True, evening_marker=True)
-    assert kinds(w.follow_up(RULES, s, after_earliest=True))[0] == (w.POSITION, w.R_FOLLOW_UP, 0)
+    assert w.follow_up(RULES, s, after_earliest=True) == []
+    assert kinds(w.follow_up(replace(RULES, override_ignore_evening=True), s, after_earliest=True))[
+        0
+    ] == (w.POSITION, w.R_FOLLOW_UP, 0)
+    assert kinds(w.follow_up(RULES, replace(s, override=False), after_earliest=True))[0] == (
+        w.POSITION,
+        w.R_FOLLOW_UP,
+        0,
+    )
     assert w.follow_up(RULES, s, after_earliest=False) == []
     assert w.follow_up(RULES, replace(s, evening=False), after_earliest=True) == []
     assert w.follow_up(replace(RULES, follow_up_close=False), s, after_earliest=True) == []

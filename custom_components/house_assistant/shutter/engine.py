@@ -1735,6 +1735,7 @@ class ShutterEngine(DataUpdateCoordinator[None]):
             return
         now = dt_util.now()
         new_pos = as_float(new.attributes.get("current_position"))
+        takeover = self.tracker.take_over(entity_id, new.context.id, new.context.user_id)
         own = self.tracker.explains(
             entity_id,
             new.context.id,
@@ -1751,7 +1752,19 @@ class ShutterEngine(DataUpdateCoordinator[None]):
             old_position=old_pos,
             new_position=new_pos,
         )
-        if self.opt(CONF_OVERRIDE_TRIGGER) == TRIGGER_COMMAND:
+        if takeover and self.automatic:
+            self.movements.update(
+                entity_id,
+                started=False,
+                own=True,
+                old_state=None,
+                old_position=None,
+                new_state=new.state,
+                new_position=new_pos,
+                now=now.timestamp(),
+            )
+            manual = True
+        elif self.opt(CONF_OVERRIDE_TRIGGER) == TRIGGER_COMMAND:
             manual = started
         else:
             manual = self.movements.update(

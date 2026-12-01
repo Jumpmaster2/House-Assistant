@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0b25 (2026-12-01)
+
+### Fixed
+
+- Respect manual overrides when closing after a window is closed, and cancel pending retries when a user takes over a moving cover.
+
 ## 1.0.0b24 (2026-11-29)
 
 ### Fixed

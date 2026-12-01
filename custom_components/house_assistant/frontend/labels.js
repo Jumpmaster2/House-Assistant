@@ -1714,7 +1714,7 @@ export const LABELS = {
        ],
        "follow_up_close": [
         "Nachziehen",
-        "Wird das Fenster am Abend geschlossen, fährt das Rollo zu (auch bei Übersteuerung)."
+        "Wird das Fenster am Abend geschlossen, fährt das Rollo zu, sofern keine Übersteuerung das abendliche Schließen blockiert."
        ],
        "evening_custom": [
         "Eigene Abendzeiten",
@@ -4337,7 +4337,7 @@ export const LABELS = {
        ],
        "follow_up_close": [
         "Close after window closed",
-        "If the window is closed in the evening, the cover closes (also during an override)."
+        "If the window is closed in the evening, the cover closes unless an override blocks evening closing."
        ],
        "evening_custom": [
         "Own evening times",
@@ -6918,7 +6918,7 @@ export const SHUTTER = {
    ],
    "follow_up_close": [
     "Nachziehen",
-    "Wird das Fenster am Abend geschlossen, fährt das Rollo zu (auch bei Übersteuerung)."
+    "Wird das Fenster am Abend geschlossen, fährt das Rollo zu, sofern keine Übersteuerung das abendliche Schließen blockiert."
    ],
    "follow_up_earliest": [
     "Nachziehen ab",
@@ -7316,7 +7316,7 @@ export const SHUTTER = {
    ],
    "follow_up_close": [
     "Close after window closed",
-    "If the window is closed in the evening, the cover closes (also during an override)."
+    "If the window is closed in the evening, the cover closes unless an override blocks evening closing."
    ],
    "follow_up_earliest": [
     "Close after window closed, from",
