@@ -1225,7 +1225,7 @@
               "data_description": {
                 "evening_close": "Zu Beginn des Abendmodus schließen, einmal pro Abend und nur bei geschlossenem Fenster.",
                 "evening_position": "Ziel des Abendlaufs und des Nachziehens. 0 % = zu; z. B. 20 % lässt in warmen Nächten einen Spalt.",
-                "follow_up_close": "Wird das Fenster am Abend geschlossen, fährt das Rollo zu (auch bei Übersteuerung).",
+                "follow_up_close": "Wird das Fenster am Abend geschlossen, fährt das Rollo zu, sofern keine Übersteuerung das abendliche Schließen blockiert.",
                 "evening_custom": "Die folgenden Werte statt der globalen verwenden.",
                 "evening_earliest": "Vor dieser Uhrzeit beginnt der Abendmodus nie.",
                 "evening_elevation": "Der Abendmodus beginnt, wenn die Sonne unter diese Höhe sinkt (z. B. -4 °).",

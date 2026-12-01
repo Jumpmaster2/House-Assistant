@@ -31,7 +31,7 @@ The module is event driven: it reacts only to state changes of the entities conf
 * **Evening mode:** starts when the sun sinks below the configured elevation (default -4 °), at the earliest at 17:00 and at the latest at 21:00. It ends at 03:30 or at sunrise. Values global or per window.
 * **Evening run:** at the start of the evening mode each cover closes once if the window is closed and no override is active (per window: close despite an override, e.g. bedrooms).
 * **Evening position:** per window the target of evening run, follow-up closing and vacation in the evening. Default 0 % = closed; e.g. 20 % leaves a gap on warm nights.
-* **Follow-up closing:** when a window is closed in the evening, the cover closes (from 16:00, also with an override).
+* **Follow-up closing:** when a window is closed in the evening, the cover closes (from 16:00, unless an override blocks evening closing).
 * **Ventilation position:** when a window is opened and the cover is (almost) closed, it moves to the ventilation position (default 30 %). In the evening after 3 s, in daytime after 60 s, if the window is still open then.
 
 ### Window contacts, tilted and door
@@ -59,7 +59,7 @@ The module is event driven: it reacts only to state changes of the entities conf
 
 Every manual movement (at the switch, in the app, not by House Assistant and not by other automations or scripts) starts an override for the window, default 60 min. Every further movement restarts it. Optionally it also ends at sunrise, with duration 0 only at sunrise. The module remembers its own movements, so late position reports are not taken for manual ones.
 
-In the settings (panel *Covers > General*, card **Manual override**) you choose when it starts: **only when the cover really moves** (default; the position changes by more than 2 %, for covers without a position it stands differently afterwards) or **on every command by hand, also without a movement**. With the default, e.g. "Alexa, open all covers" starts no override for covers already open.
+In the settings (panel *Covers > General*, card **Manual override**) you choose when it starts: **only when the cover really moves** (default; the position changes by more than 2 %, for covers without a position it stands differently afterwards) or **on every command by hand, also without a movement**. A user command taking over an active module movement starts an override immediately and cancels its retry. With the default, e.g. "Alexa, open all covers" starts no override for covers already open.
 
 ### Extra conditions instead of special rules
 

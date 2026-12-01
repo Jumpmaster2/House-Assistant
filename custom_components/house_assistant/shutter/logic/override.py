@@ -36,6 +36,14 @@ class CommandTracker:
     def register(self, cover: str, target: int | None, context_id: str | None, now: float) -> None:
         self._commands[cover] = _Command(target, context_id, now)
 
+    def take_over(self, cover: str, context_id: str | None, user_id: str | None) -> bool:
+        """Forget our command when a different user command takes over."""
+        command = self._commands.get(cover)
+        if command is None or user_id is None or context_id == command.context_id:
+            return False
+        del self._commands[cover]
+        return True
+
     def explains(
         self,
         cover: str,

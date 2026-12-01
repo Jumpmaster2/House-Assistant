@@ -133,3 +133,13 @@ def test_reached() -> None:
     assert not reached(100, None, "closed")
     assert reached(0, None, "closed")
     assert reached(50, None, "open")
+
+
+def test_user_takes_over_tracked_command() -> None:
+    tracker = CommandTracker()
+    tracker.register("cover.a", 0, "ours", 0)
+    assert not tracker.take_over("cover.a", "ours", "user")
+    assert not tracker.take_over("cover.a", "other", None)
+    assert tracker.explains("cover.a", "other", "closing", 50, 1)
+    assert tracker.take_over("cover.a", "other", "user")
+    assert not tracker.explains("cover.a", "other", "closing", 50, 2)

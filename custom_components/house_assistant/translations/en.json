@@ -1225,7 +1225,7 @@
               "data_description": {
                 "evening_close": "Close at the start of the evening mode, once per evening and only with a closed window.",
                 "evening_position": "Target of the evening run and of closing after the window was closed. 0 % = closed; e.g. 20 % leaves a gap on warm nights.",
-                "follow_up_close": "If the window is closed in the evening, the cover closes (also during an override).",
+                "follow_up_close": "If the window is closed in the evening, the cover closes unless an override blocks evening closing.",
                 "evening_custom": "Use the following values instead of the global ones.",
                 "evening_earliest": "The evening mode never starts before this time.",
                 "evening_elevation": "The evening mode starts when the sun drops below this elevation (e.g. -4 °).",

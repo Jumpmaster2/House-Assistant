@@ -249,8 +249,14 @@ def evening(rules: WindowRules, s: Situation) -> list[Action]:
 
 def follow_up(rules: WindowRules, s: Situation, after_earliest: bool) -> list[Action]:
     """Window closed in the evening: close the cover to the evening position
-    (ignores overrides)."""
-    if rules.follow_up_close and s.active and s.evening and after_earliest:
+    unless an override blocks evening closing."""
+    if (
+        rules.follow_up_close
+        and s.active
+        and s.evening
+        and after_earliest
+        and not _override_blocks_evening(rules, s)
+    ):
         return [_move(rules.evening_position, R_FOLLOW_UP), Action(MARK_EVENING, R_FOLLOW_UP)]
     return []
 
