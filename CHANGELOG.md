@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0b26 (2026-12-03)
+
+### Fixed
+
+- Warm-floor visit areas now heat continuously before a planned visit for at least 60 minutes (or dead time plus reserve if longer), including at night and without a heating day. Spontaneous visits get one hour from activation; activation and completion survive restarts, avoiding duplicate warmups. Warmup ends above visit target + 1 K and keeps all safety and minimum switching rules.
+- Floor pulses run at least 30 minutes per hour during the first two visit hours, then use the configured duration (default 15). Night pauses and the configured pulse temperature cap still apply. Added the translated `visit_warmup` status and updated panel help, AI prompts and heating documentation.
+
 ## 1.0.0b25 (2026-12-01)
 
 ### Fixed

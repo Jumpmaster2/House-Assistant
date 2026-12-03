@@ -19,13 +19,17 @@ from custom_components.house_assistant.heating.logic.learning import (
     ThermalModel,
 )
 from custom_components.house_assistant.heating.logic.room_energy import RoomEnergyModel
+from custom_components.house_assistant.heating.logic.visit import VisitState
 from custom_components.house_assistant.meter.meter import MeterState, meter_state_schema
 from custom_components.house_assistant.runtime import HouseRuntime, Module
 
 
 @pytest.mark.parametrize(
     "cls",
-    [Budget, ControlParams, AreaRuntime, HeatMeter, HumidityProfile, ThermalModel, RecoveryModel],
+    [
+        Budget, ControlParams, AreaRuntime, VisitState, HeatMeter,
+        HumidityProfile, ThermalModel, RecoveryModel,
+    ],
 )
 def test_valid_dataclass_roundtrip(cls):
     value = cls()
@@ -440,7 +444,12 @@ async def test_heating_six_rooms_storage_roundtrip(corrupt, tmp_path, caplog):
             hvac_on=True,
             params=ControlParams(puffer=0.812345),
             learner=AreaLearner.create(2100, 2300),
-            runtime=AreaRuntime(carry_peak=22.5, carry_since=1793275200.5),
+            runtime=AreaRuntime(
+                carry_peak=22.5,
+                carry_since=1793275200.5,
+                visit_warmup_started_at=1793275200.0,
+                visit_warmup_done=i == 0,
+            ),
             day=DayAreaStats(),
             check={},
             start={},
@@ -458,6 +467,7 @@ async def test_heating_six_rooms_storage_roundtrip(corrupt, tmp_path, caplog):
         )
     obj = SimpleNamespace(
         areas=areas,
+        visit_state=VisitState(active=True, activated_at=1793275300.0, planned_start=1793275200.0),
         day_state={},
         ai_state={},
         budget=Budget(),
@@ -490,6 +500,7 @@ async def test_heating_six_rooms_storage_roundtrip(corrupt, tmp_path, caplog):
     ):
         with pytest.raises(Restored):
             await HeatingCoordinator._async_setup(obj)
+        assert obj.visit_state.as_dict() == original["visit"]
         for i in range(5):
             assert captured[f"room{i}"] == original["areas"][f"room{i}"]
         if corrupt:

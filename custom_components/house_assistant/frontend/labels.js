@@ -141,7 +141,7 @@ export const LABELS = {
      ],
      "visit_floor_minutes": [
       "Besuch: Fußboden-Laufzeit je Stunde",
-      "So lange läuft der Kreis eines Raums mit „Fußboden warm halten“ mindestens je Stunde, damit der Boden nicht kalt ist. Nachts (Nachtzeit der Lüftung) pausiert das. 0 = nur das höhere Ziel."
+      "Nach dem festen Anheizen läuft der Kreis mindestens so lange je Stunde; in den ersten 2 Besuchsstunden mindestens 30 min. Takte pausieren nachts (Nachtzeit der Lüftung). 0 = danach nur das höhere Ziel. Das Anheizen läuft unabhängig davon auch nachts."
      ],
      "visit_floor_max_over": [
       "Besuch: Fußboden aus ab",
@@ -626,7 +626,7 @@ export const LABELS = {
      ],
      "visit_floor_minutes": [
       "Besuch: Fußboden-Laufzeit je Stunde",
-      "So lange läuft der Kreis eines Raums mit „Fußboden warm halten“ mindestens je Stunde, damit der Boden nicht kalt ist. Nachts (Nachtzeit der Lüftung) pausiert das. 0 = nur das höhere Ziel."
+      "Nach dem festen Anheizen läuft der Kreis mindestens so lange je Stunde; in den ersten 2 Besuchsstunden mindestens 30 min. Takte pausieren nachts (Nachtzeit der Lüftung). 0 = danach nur das höhere Ziel. Das Anheizen läuft unabhängig davon auch nachts."
      ],
      "visit_floor_max_over": [
       "Besuch: Fußboden aus ab",
@@ -2619,7 +2619,8 @@ export const LABELS = {
     "emergency": "Notfallregel",
     "sensor_error": "Sensorfehler",
     "actuator_unavailable": "Aktor nicht erreichbar",
-    "no_circuit": "Kein Heizkreis"
+    "no_circuit": "Kein Heizkreis",
+    "visit_warmup": "Besuch: Fußboden anheizen"
    }
   }
  },
@@ -2764,7 +2765,7 @@ export const LABELS = {
      ],
      "visit_floor_minutes": [
       "Visit: floor run time per hour",
-      "A room set to keep the floor warm runs at least this long per hour, so the floor is not cold. Paused at night (night time of the ventilation). 0 = only the raised target."
+      "After the fixed warmup the circuit runs at least this long per hour; at least 30 min during the first 2 visit hours. Pulses pause at night (ventilation night time). 0 = only the raised target afterwards. Warmup runs independently, including at night."
      ],
      "visit_floor_max_over": [
       "Visit: no floor runs above",
@@ -3249,7 +3250,7 @@ export const LABELS = {
      ],
      "visit_floor_minutes": [
       "Visit: floor run time per hour",
-      "A room set to keep the floor warm runs at least this long per hour, so the floor is not cold. Paused at night (night time of the ventilation). 0 = only the raised target."
+      "After the fixed warmup the circuit runs at least this long per hour; at least 30 min during the first 2 visit hours. Pulses pause at night (ventilation night time). 0 = only the raised target afterwards. Warmup runs independently, including at night."
      ],
      "visit_floor_max_over": [
       "Visit: no floor runs above",
@@ -5242,7 +5243,8 @@ export const LABELS = {
     "emergency": "Emergency rule",
     "sensor_error": "Sensor error",
     "actuator_unavailable": "Actuator unavailable",
-    "no_circuit": "No heating circuit"
+    "no_circuit": "No heating circuit",
+    "visit_warmup": "Visit: floor warmup"
    }
   }
  }
@@ -5734,7 +5736,7 @@ export const HEATING = {
    ],
    "visit_floor_minutes": [
     "Besuch: Fußboden-Laufzeit je Stunde",
-    "So lange läuft der Kreis eines Raums mit „Fußboden warm halten“ mindestens je Stunde, damit der Boden nicht kalt ist. Nachts (Nachtzeit der Lüftung) pausiert das. 0 = nur das höhere Ziel."
+    "Nach dem festen Anheizen läuft der Kreis mindestens so lange je Stunde; in den ersten 2 Besuchsstunden mindestens 30 min. Takte pausieren nachts (Nachtzeit der Lüftung). 0 = danach nur das höhere Ziel. Das Anheizen läuft unabhängig davon auch nachts."
    ],
    "visit_floor_max_over": [
     "Besuch: Fußboden aus ab",
@@ -6164,7 +6166,8 @@ export const HEATING = {
     "emergency": "Notfallregel",
     "sensor_error": "Sensorfehler",
     "actuator_unavailable": "Aktor nicht erreichbar",
-    "no_circuit": "Kein Heizkreis"
+    "no_circuit": "Kein Heizkreis",
+    "visit_warmup": "Besuch: Fußboden anheizen"
    },
    "ventilation": {
     "unknown": "Unbekannt",
@@ -6303,7 +6306,7 @@ export const HEATING = {
    ],
    "visit_floor_minutes": [
     "Visit: floor run time per hour",
-    "A room set to keep the floor warm runs at least this long per hour, so the floor is not cold. Paused at night (night time of the ventilation). 0 = only the raised target."
+    "After the fixed warmup the circuit runs at least this long per hour; at least 30 min during the first 2 visit hours. Pulses pause at night (ventilation night time). 0 = only the raised target afterwards. Warmup runs independently, including at night."
    ],
    "visit_floor_max_over": [
     "Visit: no floor runs above",
@@ -6733,7 +6736,8 @@ export const HEATING = {
     "emergency": "Emergency rule",
     "sensor_error": "Sensor error",
     "actuator_unavailable": "Actuator unavailable",
-    "no_circuit": "No heating circuit"
+    "no_circuit": "No heating circuit",
+    "visit_warmup": "Visit: floor warmup"
    },
    "ventilation": {
     "unknown": "Unknown",

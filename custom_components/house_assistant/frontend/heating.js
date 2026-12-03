@@ -496,6 +496,7 @@ const STATUS_PILL = {
   heating: "warn",
   preheat: "warn",
   visit_floor: "warn",
+  visit_warmup: "warn",
   visit: "ok",
   emergency: "warn",
   window_open: "muted",

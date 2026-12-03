@@ -181,6 +181,9 @@ from .logic.ai_schema import (
     validate_nightly,
 )
 from .logic.controller import (
+    EPS,
+    VISIT_WARMUP_MAX_OVER,
+    VISIT_WARMUP_S,
     AreaRuntime,
     AreaSettings,
     AreaStatus,
@@ -248,6 +251,7 @@ from .logic.ventilation import (
     recommend,
     room_limits,
 )
+from .logic.visit import VisitState
 from .logic.windows import WINDOW_FIELDS, largest, open_area, own_windows, size_fields
 from .messages import label_of, text
 
@@ -334,8 +338,9 @@ class Area:
     preheat_from: float | None = None  # start of preheating for the return
     visit_role: str = VISIT_NONE
     visit: bool = False  # the visit changes the target of this area now
-    visit_floor_from: float | None = None  # start of the floor pulses for a planned visit
-    visit_pulses: bool = False  # a floor pulse of the visit runs the circuit now
+    visit_floor_from: float | None = None  # start of the continuous planned warmup
+    visit_warmup: bool = False
+    visit_pulses: bool = False  # visit floor demand: pulse or continuous warmup
     decision: ControlDecision | None = None
     ventilation: VentilationResult | None = None
     status: str = AreaStatus.IDLE
@@ -464,6 +469,7 @@ class HeatingCoordinator(DataUpdateCoordinator[int]):
         self._hourly_ts: float | None = None
         self.season_active = False
         self.vacation = False
+        self.visit_state = VisitState()
         self._visit_logged: set[str] = set()  # areas whose floor is warmed ahead
         # the visit of the house (no effect on vacation): on, planned start, end
         self.visit = False
@@ -682,6 +688,7 @@ class HeatingCoordinator(DataUpdateCoordinator[int]):
                 **ai_schema,
                 "vent": {**ai_schema, "history": [{"areas": {"*": {"*": optional(number)}}}]},
             },
+            "visit": dataclass_schema(VisitState),
             "sun": {"scale": optional(number)},
             "meter": dataclass_schema(HeatMeter),
             "room_energy": room_energy_schema(),
@@ -721,6 +728,7 @@ class HeatingCoordinator(DataUpdateCoordinator[int]):
                 else:
                     stored[key] = recovery.record(key, raw, schema)
         await recovery.finish()
+        self.visit_state = VisitState.from_dict(stored.get("visit"))
         self.day_state = stored.get("day", {})
         self.ai_state = stored.get("ai", {})
         self.budget = Budget.from_dict(self.ai_state.get("budget"))
@@ -1412,6 +1420,7 @@ class HeatingCoordinator(DataUpdateCoordinator[int]):
                 }
                 for area in self.areas.values()
             },
+            "visit": self.visit_state.as_dict(),
             "day": self.day_state,
             "ai": self.ai_state,
             "sun": {"scale": self.sun_scale.value},
@@ -1459,6 +1468,7 @@ class HeatingCoordinator(DataUpdateCoordinator[int]):
         visit_on, self.visit_start, self.visit_end = (
             house.visit_times() if house is not None else (False, None, None)
         )
+        self._update_visit(visit_on, ts)
         self.visit = visit_on and not self.vacation
         if self.visit and (current := self.current_day) is not None and not current.get("visit"):
             current["visit"] = True  # the day does not count for learning the rule
@@ -1856,16 +1866,29 @@ class HeatingCoordinator(DataUpdateCoordinator[int]):
         state = self._state(entity_id)
         return str(state.attributes.get("friendly_name") or entity_id) if state else entity_id
 
-    def _visit(self, area: Area, ts: float, learned: LearnedValues) -> tuple[float, float | None]:
-        """Does the visit change this area now? Sets ``area.visit``; returns the floor
-        pulse minutes per hour (0 at night) and how far above the target pulses stop.
+    def _update_visit(self, active: bool, ts: float) -> None:
+        """Persist activation and clear area memory only at the end or a new plan."""
+        before = self.visit_state.as_dict()
+        if self.visit_state.update(active, self.visit_start, ts):
+            for area in self.areas.values():
+                area.runtime.visit_warmup_started_at = None
+                area.runtime.visit_warmup_done = False
+            self._visit_logged.clear()
+        if before != self.visit_state.as_dict():
+            self._save()
 
-        The floor of a warm-floor area is warmed ahead of a planned visit, by the dead
-        time and the preheat reserve: it should be warm when the guests arrive.
+    def _visit(self, area: Area, ts: float, learned: LearnedValues) -> tuple[float, float | None]:
+        """Select continuous warmup or hourly floor pulses, independently of heating day.
+
+        Warmup uses a wall-clock window: safety pauses do not extend it. A planned
+        warmup observed for a full hour avoids another hour when the visit starts.
+        A late/missed planned warmup gets the spontaneous hour from activation.
+        One tick of tolerance accounts for the minute-based control interval.
         """
         role = str(area.cfg.get(CONF_VISIT_ROLE) or VISIT_NONE)
         area.visit_role = role
         area.visit = False
+        area.visit_warmup = False
         area.visit_floor_from = None
         if self.vacation or role == VISIT_NONE:
             return 0.0, None
@@ -1874,20 +1897,40 @@ class HeatingCoordinator(DataUpdateCoordinator[int]):
             return 0.0, None
         if role != VISIT_WARM_FLOOR:
             return 0.0, None
+        rt = area.runtime
         area.visit = self.visit
         start = self.visit_start
+        beginning = self.visit_state.beginning
         if not self.visit and start is not None and start > ts:
-            area.visit_floor_from = start - (
-                learned.dead_time_s + float(self.opt(CONF_PREHEAT_RESERVE)) * 60
+            area.visit_floor_from = start - max(
+                VISIT_WARMUP_S,
+                learned.dead_time_s + float(self.opt(CONF_PREHEAT_RESERVE)) * 60,
             )
             area.visit = ts >= area.visit_floor_from
-            if area.visit and area.area_id not in self._visit_logged:
-                self._visit_logged.add(area.area_id)
-                self._log("visit_preheat", area)
-        if not self.visit and area.visit_floor_from is None:
-            self._visit_logged.discard(area.area_id)
+            area.visit_warmup = area.visit and not rt.visit_warmup_done
+        elif self.visit and beginning is not None and not rt.visit_warmup_done:
+            planned = rt.visit_warmup_started_at
+            if (
+                planned is not None and planned <= beginning - VISIT_WARMUP_S + TICK_SECONDS
+            ) or ts >= beginning + VISIT_WARMUP_S:
+                rt.visit_warmup_done = True
+                self._save()
+            else:
+                area.visit_warmup = True
         if not area.visit:
             return 0.0, None
+        if area.visit_warmup and area.temp is not None:
+            target = self._visit_target(area, area.target)
+            if area.temp > target + VISIT_WARMUP_MAX_OVER + EPS:
+                # Abort for this visit, rather than restart as soon as it cools a little.
+                rt.visit_warmup_done = True
+                area.visit_warmup = False
+                self._save()
+        if area.visit_warmup:
+            if area.area_id not in self._visit_logged:
+                self._visit_logged.add(area.area_id)
+                self._log("visit_warmup" if self.visit else "visit_preheat", area)
+            return 0.0, None  # no night pause or hourly pulse cap during warmup
         now = dt_util.as_local(dt_util.utc_from_timestamp(ts)).time()
         night_start = _night_time(self.opt(CONF_NIGHT_START), 20)
         night_end = _night_time(self.opt(CONF_NIGHT_END), 8)
@@ -1896,8 +1939,10 @@ class HeatingCoordinator(DataUpdateCoordinator[int]):
             if night_start > night_end
             else (night_start <= now < night_end)
         )
-        minutes = 0.0 if night else float(self.opt(CONF_VISIT_FLOOR_MINUTES))
-        return minutes, float(self.opt(CONF_VISIT_FLOOR_MAX_OVER))
+        minutes = float(self.opt(CONF_VISIT_FLOOR_MINUTES))
+        if self.visit and beginning is not None and ts < beginning + 2 * VISIT_WARMUP_S:
+            minutes = max(minutes, 30.0)
+        return (0.0 if night else minutes), float(self.opt(CONF_VISIT_FLOOR_MAX_OVER))
 
     def _visit_payload(self) -> dict[str, Any] | None:
         """The visit for the AI, None without one."""
@@ -1980,6 +2025,7 @@ class HeatingCoordinator(DataUpdateCoordinator[int]):
                 vacation=self.vacation,
                 preheat=area.preheat,
                 visit=area.visit and area.visit_role == VISIT_WARM_FLOOR,
+                visit_warmup=area.visit_warmup,
                 floor_minutes=floor_minutes,
                 floor_cap=floor_cap,
             ),
@@ -1990,7 +2036,25 @@ class HeatingCoordinator(DataUpdateCoordinator[int]):
         )
         area.decision = decision
         area.status = decision.status
-        area.visit_pulses = decision.status == AreaStatus.VISIT_FLOOR
+        area.visit_pulses = decision.status in (AreaStatus.VISIT_FLOOR, AreaStatus.VISIT_WARMUP)
+        if not self.visit and (area.visit_warmup or self.vacation):
+            warming = decision.status == AreaStatus.VISIT_WARMUP and (
+                area.switch_on or (decision.may_switch and area.switch_available)
+            )
+            if warming and rt.visit_warmup_started_at is None:
+                rt.visit_warmup_started_at = ts
+                self._save()
+            elif not warming and rt.visit_warmup_started_at is not None:
+                # A safety pause breaks the evidence of a complete planned warmup.
+                rt.visit_warmup_started_at = None
+                self._save()
+        if (
+            area.visit_pulses
+            and (current := self.current_day) is not None
+            and not current.get("visit")
+        ):
+            current["visit"] = True
+            self._save()
         if not area.switch_available:
             area.status = AreaStatus.ACTUATOR_UNAVAILABLE
         self._handle_events(area, ts, window_open_since, temp_before)

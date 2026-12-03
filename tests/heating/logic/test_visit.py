@@ -1,5 +1,7 @@
 """Floor pulses of a visit in the per area controller."""
 
+import pytest
+
 from custom_components.house_assistant.heating.logic.controller import (
     AreaRuntime,
     AreaSettings,
@@ -75,18 +77,21 @@ def test_thermostat_demand_wins_over_the_pulse_status() -> None:
     assert decision.status == AreaStatus.HEATING
 
 
-def test_pulses_over_hours_give_fifteen_minutes_per_hour() -> None:
-    """Simulate the switch following the decision: 15 min on, 45 min off."""
+@pytest.mark.parametrize("floor_minutes,expected", [(15, 45), (30, 90)])
+def test_pulses_over_hours(floor_minutes: float, expected: int) -> None:
+    """Simulate the real switch following hourly visit pulse decisions."""
     rt = AreaRuntime()
     switch_on, changed, on_minutes = False, NOW - 7200, 0
     for minute in range(180):
         now = NOW + minute * 60
-        data = _input(now=now, switch_on=switch_on, last_switch_change=changed)
+        data = _input(
+            now=now, switch_on=switch_on, last_switch_change=changed, floor_minutes=floor_minutes
+        )
         decision = step(data, PARAMS, SETTINGS, LEARNED, rt)
         if decision.may_switch and decision.want_on != switch_on:
             switch_on, changed = decision.want_on, now
         on_minutes += switch_on
-    assert on_minutes == 45
+    assert on_minutes == expected
 
 
 def test_pulse_never_overrides_protection() -> None:
@@ -138,3 +143,96 @@ def test_visit_days_are_no_rule_errors() -> None:
     assert hd.rule_errors(history, 7) == 1
     # stored and loaded again
     assert hd.DayRecord.from_dict(history[1].as_dict()).visit
+
+
+def test_visit_warmup_is_continuous_and_respects_temperature_limit() -> None:
+    # Unlike a pulse, a warmup does not stop after 15 min or at the +0.5 K pulse cap.
+    for minute in range(60):
+        data = _input(
+            now=NOW + minute * 60,
+            visit_warmup=True,
+            floor_minutes=0,
+            temp=23.0,
+            switch_on=True,
+            last_switch_change=NOW,
+            heating_day=False,
+        )
+        decision = step(data, PARAMS, SETTINGS, LEARNED, AreaRuntime())
+        assert decision.want_on
+        assert decision.status == AreaStatus.VISIT_WARMUP
+    decision = step(
+        _input(visit_warmup=True, temp=23.1), PARAMS, SETTINGS, LEARNED, AreaRuntime()
+    )
+    assert not decision.want_on
+    assert decision.status != AreaStatus.VISIT_WARMUP
+
+
+def test_visit_warmup_preserves_minimum_switch_times() -> None:
+    for on in (False, True):
+        decision = step(
+            _input(visit_warmup=True, switch_on=on, last_switch_change=NOW - 60),
+            PARAMS, SETTINGS, LEARNED, AreaRuntime(),
+        )
+        assert decision.want_on
+        assert not decision.may_switch
+
+
+def test_visit_warmup_preserves_safety_priority() -> None:
+    cases = (
+        ({"temp": None}, AreaStatus.SENSOR_ERROR, False),
+        ({"temp": 5.0, "hvac_on": False}, AreaStatus.FROST_PROTECTION, True),
+        ({"hvac_on": False}, AreaStatus.OFF, False),
+        ({"season_active": False}, AreaStatus.OUT_OF_SEASON, False),
+        ({"window_open": True}, AreaStatus.WINDOW_OPEN, False),
+        ({"vacation": True}, AreaStatus.VACATION, False),
+    )
+    for changes, status, want_on in cases:
+        decision = step(
+            _input(visit_warmup=True, **changes), PARAMS, SETTINGS, LEARNED, AreaRuntime()
+        )
+        assert decision.status == status
+        assert decision.want_on == want_on
+    rt = AreaRuntime(recovery_until=NOW + 1000, temp_before_open=24.0)
+    decision = step(_input(visit_warmup=True), PARAMS, SETTINGS, LEARNED, rt)
+    assert decision.status == AreaStatus.RECOVERY
+    assert not decision.want_on
+
+
+def test_visit_state_activation_plan_and_restart() -> None:
+    from custom_components.house_assistant.heating.logic.visit import VisitState
+
+    state = VisitState()
+    assert state.update(False, NOW + 7200, NOW)
+    assert not state.update(True, None, NOW + 7200)
+    assert state.beginning == NOW + 7200
+    restored = VisitState(**state.as_dict())
+    assert not restored.update(True, None, NOW + 8100)
+    assert restored.activated_at == NOW + 7200
+    assert restored.update(False, None, NOW + 9000)
+    assert restored.beginning is None
+    assert not restored.update(True, None, NOW + 9100)
+    assert restored.beginning == NOW + 9100
+
+
+def test_visit_state_unknown_activation_fallback() -> None:
+    from custom_components.house_assistant.heating.logic.visit import VisitState
+
+    state = VisitState()
+    state.update(True, NOW - 600, NOW)
+    assert state.beginning == NOW - 600
+    unknown = VisitState()
+    unknown.update(True, None, NOW)
+    assert unknown.beginning == NOW
+
+
+def test_visit_state_missing_activation_after_restart_and_plan_changes() -> None:
+    from custom_components.house_assistant.heating.logic.visit import VisitState
+
+    state = VisitState.from_dict({"active": True, "planned_start": NOW - 600})
+    assert not state.update(True, None, NOW)
+    assert state.activated_at == NOW - 600
+    assert state.update(False, NOW + 7200, NOW + 100)
+    assert state.update(False, NOW + 8000, NOW + 200)  # replaced plan
+    assert state.update(False, None, NOW + 300)  # cancelled plan
+    assert state.activated_at is None
+    assert state.planned_start is None
