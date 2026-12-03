@@ -27,8 +27,14 @@ from custom_components.house_assistant.runtime import HouseRuntime, Module
 @pytest.mark.parametrize(
     "cls",
     [
-        Budget, ControlParams, AreaRuntime, VisitState, HeatMeter,
-        HumidityProfile, ThermalModel, RecoveryModel,
+        Budget,
+        ControlParams,
+        AreaRuntime,
+        VisitState,
+        HeatMeter,
+        HumidityProfile,
+        ThermalModel,
+        RecoveryModel,
     ],
 )
 def test_valid_dataclass_roundtrip(cls):

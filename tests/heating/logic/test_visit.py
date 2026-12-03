@@ -160,9 +160,7 @@ def test_visit_warmup_is_continuous_and_respects_temperature_limit() -> None:
         decision = step(data, PARAMS, SETTINGS, LEARNED, AreaRuntime())
         assert decision.want_on
         assert decision.status == AreaStatus.VISIT_WARMUP
-    decision = step(
-        _input(visit_warmup=True, temp=23.1), PARAMS, SETTINGS, LEARNED, AreaRuntime()
-    )
+    decision = step(_input(visit_warmup=True, temp=23.1), PARAMS, SETTINGS, LEARNED, AreaRuntime())
     assert not decision.want_on
     assert decision.status != AreaStatus.VISIT_WARMUP
 
@@ -171,7 +169,10 @@ def test_visit_warmup_preserves_minimum_switch_times() -> None:
     for on in (False, True):
         decision = step(
             _input(visit_warmup=True, switch_on=on, last_switch_change=NOW - 60),
-            PARAMS, SETTINGS, LEARNED, AreaRuntime(),
+            PARAMS,
+            SETTINGS,
+            LEARNED,
+            AreaRuntime(),
         )
         assert decision.want_on
         assert not decision.may_switch

@@ -377,14 +377,18 @@ async def test_completed_planned_warmup_not_repeated_after_restart(
     assert room.status == AreaStatus.VISIT_WARMUP
     assert room.runtime.visit_warmup_started_at == dt_util.utcnow().timestamp()
     for minute in range(1, 60):
-        freezer.move_to(start - timedelta(hours=1) + timedelta(minutes=minute, seconds=first_tick_s))
+        freezer.move_to(
+            start - timedelta(hours=1) + timedelta(minutes=minute, seconds=first_tick_s)
+        )
         await c.async_refresh()
         assert room.status == AreaStatus.VISIT_WARMUP
         assert room.decision.want_on
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     c = _coordinator(entry)
-    assert c.areas["living"].runtime.visit_warmup_started_at == start.timestamp() - 3600 + first_tick_s
+    assert (
+        c.areas["living"].runtime.visit_warmup_started_at == start.timestamp() - 3600 + first_tick_s
+    )
     await _advance(hass, freezer, timedelta(seconds=60 - first_tick_s))
     await c.async_refresh()
     assert c.visit
