@@ -18,6 +18,8 @@ from .peaks import (
 FROST_HYSTERESIS = 0.5  # K above the frost limit before frost protection ends
 RECOVERED_MARGIN = 0.1  # K below the temperature before airing counts as recovered
 FORCE_ON_BELOW = 1.0  # K below target: heat regardless of predictions
+VISIT_WARMUP_S = 3600.0  # fixed continuous floor warmup, never AI-adjusted
+VISIT_WARMUP_MAX_OVER = 1.0  # K above the visit target
 FLOOR_PULSE_PERIOD_S = 3600.0  # the floor pulses of a visit: run time per hour
 EPS = 1e-6  # tolerance for comparing sensor values in 0.1 K steps (21.0 - 0.1 > 20.9)
 
@@ -37,6 +39,7 @@ class AreaStatus(StrEnum):
     PREHEAT = "preheat"
     VISIT = "visit"
     VISIT_FLOOR = "visit_floor"
+    VISIT_WARMUP = "visit_warmup"
     EMERGENCY = "emergency"
     SENSOR_ERROR = "sensor_error"
     ACTUATOR_UNAVAILABLE = "actuator_unavailable"
@@ -123,6 +126,8 @@ class AreaRuntime:
     emergency_active: bool = False
     frost_active: bool = False
     heating_since: float | None = None
+    visit_warmup_started_at: float | None = None  # planned warmup observed by this area
+    visit_warmup_done: bool = False  # also latched when the temperature cap aborts it
     # Overshoot carried over a switch-off: the floor keeps warming the room for a while.
     was_on: bool = False
     last_peak: float | None = None  # expected peak on the last tick with the circuit on
@@ -172,6 +177,7 @@ class ControlInput:
     preheat: bool = False
     # visit: the floor of this area is kept warm (raised target already in ``target``)
     visit: bool = False
+    visit_warmup: bool = False
     floor_minutes: float = 0.0  # pulse run time per hour now, 0 = no pulses (e.g. night)
     floor_cap: float | None = None  # no pulses above this temperature
 
@@ -476,7 +482,13 @@ def step(
     if recovering and not rt.short_recovery:
         return ControlDecision(False, AreaStatus.RECOVERY, may_switch)
 
-    if not data.heating_day:
+    warmup = (
+        data.visit
+        and data.visit_warmup
+        and not data.vacation
+        and data.temp <= data.target + VISIT_WARMUP_MAX_OVER + EPS
+    )
+    if not data.heating_day and not warmup:
         _update_emergency(data, params, settings, learned, rt)
         if not rt.emergency_active:
             return ControlDecision(False, AreaStatus.NO_HEATING_DAY, may_switch)
@@ -486,8 +498,8 @@ def step(
     want, predicted, peak = thermostat(
         data, params, control_learned, rt.carry_peak, settings.force_on_below
     )
-    pulse = not want and floor_pulse(data)
-    want = want or pulse
+    pulse = not want and not warmup and not data.vacation and floor_pulse(data)
+    want = want or warmup or pulse
     if data.switch_on:
         # Carry only the own circuit's residual heat; external sources are read
         # afresh each tick and must not survive their switch-off in carry_peak.
@@ -495,7 +507,9 @@ def step(
     if hold and want and not data.switch_on:
         status = AreaStatus.WINDOW_OPEN if data.window_open else AreaStatus.RECOVERY
         return ControlDecision(False, status, may_switch, predicted, peak)
-    if not data.heating_day:
+    if warmup:
+        status = AreaStatus.VISIT_WARMUP
+    elif not data.heating_day:
         status = AreaStatus.EMERGENCY
     elif data.preheat:
         status = AreaStatus.PREHEAT

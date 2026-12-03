@@ -159,11 +159,14 @@ async def test_floor_pulses_by_day_not_at_night(hass: HomeAssistant, freezer) ->
     await _switch(hass, SWITCH, True)
     coordinator = _coordinator(entry)
     living = coordinator.areas["living"]
-    # the circuit was switched off just now: the next pulse after 45 minutes
     await coordinator.async_refresh()
-    assert living.status == AreaStatus.VISIT
+    assert living.status == AreaStatus.VISIT_WARMUP
+    freezer.tick(timedelta(minutes=60))
+    await coordinator.async_refresh()
+    assert living.runtime.visit_warmup_done
+    # During the second visit hour: 30 min on, 30 min off.
     hass.states.async_set("input_boolean.living_circuit", "off", force_update=True)
-    freezer.tick(timedelta(minutes=46))
+    freezer.tick(timedelta(minutes=31))
     hass.states.async_set("sensor.living_temperature", "21.8", {"unit_of_measurement": "°C"})
     await coordinator._tick_area(living, dt_util.utcnow().timestamp(), 1, False, None)
     # a pulse also on a day without heating
@@ -200,7 +203,7 @@ async def test_start_end_and_warming_ahead(hass: HomeAssistant, freezer) -> None
     living, kids = coordinator.areas["living"], coordinator.areas["kids"]
     assert not living.visit
     # dead time and preheat reserve (30 + 30 min by default) ahead of the start
-    lead = living.learned_values.dead_time_s + HEATING_DEFAULTS["preheat_reserve"] * 60
+    lead = max(3600, living.learned_values.dead_time_s + HEATING_DEFAULTS["preheat_reserve"] * 60)
     assert living.visit_floor_from == pytest.approx(start.timestamp() - lead)
 
     freezer.move_to(start - timedelta(seconds=lead - 60))
@@ -270,3 +273,216 @@ async def test_panel(hass: HomeAssistant, hass_ws_client) -> None:
     assert msg["success"], msg
     assert msg["result"]["visit"]["on"] is False
     assert msg["result"]["visit"]["end"] is None
+
+
+async def test_spontaneous_warmup_persists_and_ends_on_time(hass: HomeAssistant, freezer) -> None:
+    freezer.move_to(DAY)
+    entry = _entry()
+    await _setup(hass, entry, temp=21.8)
+    await _switch(hass, SWITCH, True)
+    c = _coordinator(entry)
+    await c.async_refresh()
+    activation = c.visit_state.activated_at
+    assert activation == dt_util.utcnow().timestamp()
+    assert c.areas["living"].status == AreaStatus.VISIT_WARMUP
+    assert c.areas["living"].visit_pulses
+    assert c.current_day["visit"]
+
+    freezer.tick(timedelta(minutes=20))
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    c = _coordinator(entry)
+    await c.async_refresh()
+    assert c.visit_state.activated_at == activation
+    assert c.areas["living"].status == AreaStatus.VISIT_WARMUP
+    assert c.areas["living"].decision.want_on
+
+    freezer.tick(timedelta(minutes=40))
+    await c.async_refresh()
+    assert c.areas["living"].runtime.visit_warmup_done
+    assert c.areas["living"].status != AreaStatus.VISIT_WARMUP
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    c = _coordinator(entry)
+    assert c.visit_state.activated_at == activation
+    assert c.areas["living"].runtime.visit_warmup_done
+    assert c.areas["living"].status != AreaStatus.VISIT_WARMUP
+
+    await _switch(hass, SWITCH, False)
+    await c.async_refresh()
+    assert c.visit_state.activated_at is None
+    assert not c.areas["living"].runtime.visit_warmup_done
+    await _switch(hass, SWITCH, True)
+    await c.async_refresh()
+    assert c.areas["living"].status == AreaStatus.VISIT_WARMUP
+    assert c.visit_state.activated_at > activation
+
+
+@pytest.mark.parametrize("dead_time,reserve,lead", [(60, 0, 3600), (5400, 30, 7200)])
+async def test_planned_warmup_window_continuous_at_night(
+    hass: HomeAssistant, freezer, dead_time, reserve, lead
+) -> None:
+    from custom_components.house_assistant.heating.logic.controller import LearnedValues
+
+    freezer.move_to(NIGHT)
+    entry = _entry()
+    await _setup(hass, entry, temp=21.8)
+    c = _coordinator(entry)
+    room = c.areas["living"]
+    start = dt_util.utcnow().timestamp() + 3 * 3600
+    c.visit_start = start
+    c.opts["preheat_reserve"] = reserve
+    c._update_visit(False, start - lead - 1)
+    learned = LearnedValues(dead_time_s=dead_time)
+    c._visit(room, start - lead - 1, learned)
+    assert room.visit_floor_from == start - lead
+    assert not room.visit
+    for offset in (0, 15 * 60, 30 * 60, lead - 1):
+        c._visit(room, start - lead + offset, learned)
+        assert room.visit
+        assert room.visit_warmup  # no 15 min pulse cutoff, even at night
+    # Safety cap ends this visit's warmup, including across restart serialization.
+    room.temp = 22.5  # target 21.5 + 1.0: still allowed
+    c._visit(room, start - 60, learned)
+    assert room.visit_warmup
+    room.temp = 22.6
+    c._visit(room, start - 60, learned)
+    assert not room.visit_warmup
+    assert room.runtime.visit_warmup_done
+    from custom_components.house_assistant.heating.logic.controller import AreaRuntime
+
+    room.runtime = AreaRuntime.from_dict(room.runtime.as_dict())
+    room.temp = 21.8
+    c._visit(room, start - 30, learned)
+    assert not room.visit_warmup
+
+
+@pytest.mark.parametrize("first_tick_s", [0, 30])
+async def test_completed_planned_warmup_not_repeated_after_restart(
+    hass: HomeAssistant, freezer, first_tick_s
+) -> None:
+    freezer.move_to(DAY)
+    entry = _entry()
+    await _setup(hass, entry, temp=21.8)
+    c = _coordinator(entry)
+    start = dt_util.utcnow() + timedelta(hours=2)
+    await hass.services.async_call(
+        "datetime", "set_value", {"entity_id": START, "datetime": start}, blocking=True
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    freezer.move_to(start - timedelta(hours=1) + timedelta(seconds=first_tick_s))
+    # Permit the initial switch-on; the existing switch guard is tested separately.
+    room = c.areas["living"]
+    await c.async_refresh()
+    assert room.status == AreaStatus.VISIT_WARMUP
+    assert room.runtime.visit_warmup_started_at == dt_util.utcnow().timestamp()
+    for minute in range(1, 60):
+        freezer.move_to(
+            start - timedelta(hours=1) + timedelta(minutes=minute, seconds=first_tick_s)
+        )
+        await c.async_refresh()
+        assert room.status == AreaStatus.VISIT_WARMUP
+        assert room.decision.want_on
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    c = _coordinator(entry)
+    assert (
+        c.areas["living"].runtime.visit_warmup_started_at == start.timestamp() - 3600 + first_tick_s
+    )
+    await _advance(hass, freezer, timedelta(seconds=60 - first_tick_s))
+    await c.async_refresh()
+    assert c.visit
+    assert c.visit_start is None  # house clears the plan at activation
+    assert c.visit_state.beginning == start.timestamp()
+    assert c.areas["living"].runtime.visit_warmup_done
+    assert c.areas["living"].status != AreaStatus.VISIT_WARMUP
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    c = _coordinator(entry)
+    assert c.areas["living"].runtime.visit_warmup_done
+    assert c.areas["living"].status != AreaStatus.VISIT_WARMUP
+
+
+async def test_floor_first_two_hours_and_night(hass: HomeAssistant, freezer) -> None:
+    freezer.move_to(DAY)
+    entry = _entry()
+    await _setup(hass, entry, temp=21.8)
+    await _switch(hass, SWITCH, True)
+    c = _coordinator(entry)
+    await c.async_refresh()
+    room = c.areas["living"]
+    start = c.visit_state.beginning
+    room.runtime.visit_warmup_done = True
+    for minutes, expected in ((0, 30), (60, 30), (119, 30), (120, 15), (180, 15)):
+        pulse, cap = c._visit(room, start + minutes * 60, room.learned_values)
+        assert pulse == expected
+        assert cap == 0.5
+    c.opts["visit_floor_minutes"] = 45
+    assert c._visit(room, start + 3600, room.learned_values)[0] == 45
+    c.opts["visit_floor_minutes"] = 0
+    assert c._visit(room, start + 3600, room.learned_values)[0] == 30
+    assert c._visit(room, start + 7200, room.learned_values)[0] == 0
+    freezer.move_to(NIGHT)
+    assert c._visit(room, dt_util.utcnow().timestamp(), room.learned_values)[0] == 0
+
+
+async def test_spontaneous_warmup_at_night_and_vacation_priority(
+    hass: HomeAssistant, freezer
+) -> None:
+    freezer.move_to(NIGHT)
+    entry = _entry()
+    await _setup(hass, entry, temp=21.8)
+    await _switch(hass, SWITCH, True)
+    c = _coordinator(entry)
+    await c.async_refresh()
+    room = c.areas["living"]
+    assert room.status == AreaStatus.VISIT_WARMUP
+    assert room.decision.want_on
+    await _switch(hass, VACATION, True)
+    await c.async_refresh()
+    assert not room.visit_warmup
+    assert not room.decision.want_on
+    await c._tick_area(room, dt_util.utcnow().timestamp(), 1, True, None)
+    assert room.status == AreaStatus.VACATION
+
+
+async def test_late_planned_warmup_gets_hour_from_activation(hass: HomeAssistant, freezer) -> None:
+    freezer.move_to(DAY)
+    entry = _entry()
+    await _setup(hass, entry, temp=21.8)
+    c = _coordinator(entry)
+    room = c.areas["living"]
+    start = dt_util.utcnow().timestamp() + 3600
+    c.visit_start = start
+    c._update_visit(False, start - 1800)
+    c._visit(room, start - 1800, room.learned_values)
+    assert room.visit_warmup
+    room.runtime.visit_warmup_started_at = start - 1800
+    c.visit_start = None
+    c._update_visit(True, start)
+    c.visit = True
+    c._visit(room, start, room.learned_values)
+    assert room.visit_warmup
+    c._visit(room, start + 3599, room.learned_values)
+    assert room.visit_warmup
+    c._visit(room, start + 3600, room.learned_values)
+    assert not room.visit_warmup
+    assert room.runtime.visit_warmup_done
+
+
+async def test_vacation_interrupts_evidence_of_planned_warmup(hass: HomeAssistant, freezer) -> None:
+    freezer.move_to(DAY)
+    entry = _entry()
+    await _setup(hass, entry, temp=21.8)
+    c = _coordinator(entry)
+    room = c.areas["living"]
+    now = dt_util.utcnow().timestamp()
+    c.visit_start = now + 3600
+    c._update_visit(False, now)
+    room.runtime.visit_warmup_started_at = now
+    c.vacation = True
+    await c._control_area(room, now + 600, 1, True, None)
+    assert not room.visit_warmup
+    assert not room.decision.want_on
+    assert room.runtime.visit_warmup_started_at is None
+    assert not room.runtime.visit_warmup_done

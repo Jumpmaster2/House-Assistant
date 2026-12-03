@@ -89,7 +89,7 @@
           "preheat_reserve": "Additional time added to the calculated preheating time.",
           "visit_target_raise": "Rooms set to keep the floor warm get this much more during a visit, at most up to the room maximum.",
           "visit_others_lower": "Rooms set to heat a little less are lowered by this much during a visit, not below the room minimum. The heat of the living area spreads through open doors.",
-          "visit_floor_minutes": "A room set to keep the floor warm runs at least this long per hour, so the floor is not cold. Paused at night (night time of the ventilation). 0 = only the raised target.",
+          "visit_floor_minutes": "After the fixed warmup the circuit runs at least this long per hour; at least 30 min during the first 2 visit hours. Pulses pause at night (ventilation night time). 0 = only the raised target afterwards. Warmup runs independently, including at night.",
           "visit_floor_max_over": "No floor runs while the room is this much above its visit target."
         }
       },
@@ -491,7 +491,7 @@
           "preheat_reserve": "Additional time added to the calculated preheating time (e.g. 30 min).",
           "visit_target_raise": "Rooms set to keep the floor warm get this much more during a visit, at most up to the room maximum.",
           "visit_others_lower": "Rooms set to heat a little less are lowered by this much during a visit, not below the room minimum. The heat of the living area spreads through open doors.",
-          "visit_floor_minutes": "A room set to keep the floor warm runs at least this long per hour, so the floor is not cold. Paused at night (night time of the ventilation). 0 = only the raised target.",
+          "visit_floor_minutes": "After the fixed warmup the circuit runs at least this long per hour; at least 30 min during the first 2 visit hours. Pulses pause at night (ventilation night time). 0 = only the raised target afterwards. Warmup runs independently, including at night.",
           "visit_floor_max_over": "No floor runs while the room is this much above its visit target."
         }
       },
@@ -2163,7 +2163,8 @@
           "emergency": "Emergency rule",
           "sensor_error": "Sensor error",
           "actuator_unavailable": "Actuator unavailable",
-          "no_circuit": "No heating circuit"
+          "no_circuit": "No heating circuit",
+          "visit_warmup": "Visit: floor warmup"
         }
       }
     },

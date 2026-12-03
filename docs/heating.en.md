@@ -29,6 +29,14 @@ Rooms and windows come from the **house** (panel *House Assistant > House*): a r
 * **Heating period:** outside of it (e.g. 01.04. to 30.09.) all circuits stay off and there are no AI requests.
 * **Vacation:** during the vacation of the house (switch *Vacation* with departure and return, or an external source such as a calendar; see [README](../README.en.md#vacation)) the vacation temperature applies to every room. With the learned heating rate it preheats in time so the normal target is reached at the return; the own return of the switch comes before a return entity. A return in the past is ignored and the vacation temperature applies. The ventilation advice rests on vacation (option *Ventilation advice rests*, on by default).
 
+## Visit: floor warmup
+
+`warm_floor` heats continuously before a planned visit in `[start − max(60 min, dead time + preheat reserve), start]`, including at night and without a heating day. Without a completed warmup beforehand it runs for the first 60 min from activation. Above visit target + 1.0 K, warmup ends for this visit; status `visit_warmup` ("Visit: floor warmup"). Subsequent pulses use at least 30 min/h during the first 2 h from the planned beginning or activation, then `visit_floor_minutes` (default 15). Only pulses pause at night and above `visit_floor_max_over` (default +0.5 K).
+
+Sensor errors, frost protection, off, heating season, windows/recovery and vacation keep priority; minimum on/off times still apply. Safety pauses do not extend the windows. A planned warmup that started late gets the spontaneous hour at activation. Exceeding the temperature cap prevents another warmup during this visit. Warmup counts as visit run time and marks the heating day as a visit day.
+
+Persistence: `.storage/house_assistant.<entry_id>.heating`, central `visit` with `active`, `activated_at`, `planned_start`, and per area `areas.<area_id>.runtime.visit_warmup_started_at` and `visit_warmup_done`. If activation is unknown for an active visit, use the known planned beginning, otherwise now. Visit end, replacing or cancelling a plan clears the area markers. No new setting; the AI must not counter these comfort runs.
+
 ## Heating day decision (nightly run)
 
 Once a night (time configurable) it is decided whether to heat at all today.

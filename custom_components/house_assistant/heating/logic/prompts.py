@@ -94,7 +94,11 @@ PROMPTS: dict[str, PromptSpec] = {
                 "visit",
                 "visit in the data: guests are expected or present. While a visit runs the user "
                 "wants the floor of some areas warm and the others a little cooler; such a day "
-                "is no error of the rule.",
+                "is no error of the rule. Warm-floor areas run continuously for at least one hour before "
+                "a planned visit (at least dead time plus reserve ahead), or from activation if "
+                "unplanned, even at night. Warmup stops above visit target + 1 K. The first "
+                "two visit hours use at least 30 min floor runs per hour, then the configured "
+                "duration (default 15); only these pulses pause at night.",
             ),
         ),
         tail=(
@@ -215,7 +219,13 @@ PROMPTS: dict[str, PromptSpec] = {
             PromptBlock(
                 "visit",
                 "visit in the data: while it is active, areas with visit_role warm_floor get a "
-                "raised target and fixed floor runs each hour, areas with visit_role reduce a "
+                "raised target, continuous warmup before a planned visit (at least 60 min, or "
+                "dead time plus reserve if longer), otherwise the first 60 min from activation. "
+                "Warmup also runs at night and stops above target + 1 K; it survives restarts "
+                "and is not repeated after a completed planned warmup. Hourly floor runs are "
+                "at least 30 min for the first two visit hours, then the configured duration "
+                "(default 15); pulses pause at night and above their configured cap. "
+                "Areas with visit_role reduce get a "
                 "lowered target. The user wants this: do not counter it with targets or "
                 "parameters, and do not count its extra run time or heat above target as a "
                 "mistake.",

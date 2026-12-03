@@ -89,7 +89,7 @@
           "preheat_reserve": "Zusätzliche Zeit zur berechneten Vorheizzeit.",
           "visit_target_raise": "Räume mit „Fußboden warm halten“ bekommen bei Besuch dieses Ziel zusätzlich, höchstens bis zum Maximum des Raums.",
           "visit_others_lower": "Räume mit „etwas weniger heizen“ werden bei Besuch um diesen Wert abgesenkt, nicht unter das Minimum des Raums. Die Wärme aus dem Wohnbereich zieht über offene Türen nach.",
-          "visit_floor_minutes": "So lange läuft der Kreis eines Raums mit „Fußboden warm halten“ mindestens je Stunde, damit der Boden nicht kalt ist. Nachts (Nachtzeit der Lüftung) pausiert das. 0 = nur das höhere Ziel.",
+          "visit_floor_minutes": "Nach dem festen Anheizen läuft der Kreis mindestens so lange je Stunde; in den ersten 2 Besuchsstunden mindestens 30 min. Takte pausieren nachts (Nachtzeit der Lüftung). 0 = danach nur das höhere Ziel. Das Anheizen läuft unabhängig davon auch nachts.",
           "visit_floor_max_over": "Liegt der Raum so weit über dem Besuchsziel, läuft kein Fußboden-Takt."
         }
       },
@@ -491,7 +491,7 @@
           "preheat_reserve": "Zusätzliche Zeit zur berechneten Vorheizzeit (z. B. 30 min).",
           "visit_target_raise": "Räume mit „Fußboden warm halten“ bekommen bei Besuch dieses Ziel zusätzlich, höchstens bis zum Maximum des Raums.",
           "visit_others_lower": "Räume mit „etwas weniger heizen“ werden bei Besuch um diesen Wert abgesenkt, nicht unter das Minimum des Raums. Die Wärme aus dem Wohnbereich zieht über offene Türen nach.",
-          "visit_floor_minutes": "So lange läuft der Kreis eines Raums mit „Fußboden warm halten“ mindestens je Stunde, damit der Boden nicht kalt ist. Nachts (Nachtzeit der Lüftung) pausiert das. 0 = nur das höhere Ziel.",
+          "visit_floor_minutes": "Nach dem festen Anheizen läuft der Kreis mindestens so lange je Stunde; in den ersten 2 Besuchsstunden mindestens 30 min. Takte pausieren nachts (Nachtzeit der Lüftung). 0 = danach nur das höhere Ziel. Das Anheizen läuft unabhängig davon auch nachts.",
           "visit_floor_max_over": "Liegt der Raum so weit über dem Besuchsziel, läuft kein Fußboden-Takt."
         }
       },
@@ -2163,7 +2163,8 @@
           "emergency": "Notfallregel",
           "sensor_error": "Sensorfehler",
           "actuator_unavailable": "Aktor nicht erreichbar",
-          "no_circuit": "Kein Heizkreis"
+          "no_circuit": "Kein Heizkreis",
+          "visit_warmup": "Besuch: Fußboden anheizen"
         }
       }
     },

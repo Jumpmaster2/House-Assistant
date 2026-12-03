@@ -29,6 +29,14 @@ Räume und Fenster kommen aus dem **Haus** (Panel *House Assistant > Haus*): Ein
 * **Heizperiode:** Außerhalb (z. B. 01.04. bis 30.09.) bleiben alle Kreise aus, es gibt keine KI-Abfragen.
 * **Urlaub:** Im Urlaub des Hauses (Schalter *Urlaub* mit Abreise und Rückkehr, oder eine externe Quelle wie ein Kalender; siehe [README](../README.md#urlaub)) gilt die Urlaubstemperatur für alle Räume. Anhand der gelernten Aufheizrate wird so rechtzeitig vorgeheizt, dass zur Rückkehr der normale Sollwert erreicht ist; die eigene Rückkehr des Schalters hat Vorrang vor einer Rückkehr-Entität. Liegt die Rückkehr in der Vergangenheit, wird sie ignoriert und die Urlaubstemperatur gilt. Die Lüftungsempfehlung ruht im Urlaub (Option *Lüftungsempfehlung ruht*, Standard an).
 
+## Besuch: Fußboden anheizen
+
+`warm_floor` heizt vor einem geplanten Besuch durchgehend im Fenster `[Beginn − max(60 min, Totzeit + Vorheiz-Reserve), Beginn]`, auch nachts und ohne Heiztag. Ohne vollständiges vorheriges Anheizen läuft der Kreis die ersten 60 min ab Aktivierung. Über Besuchsziel + 1,0 K wird das Anheizen für diesen Besuch beendet; Status `visit_warmup` („Besuch: Fußboden anheizen“). Danach gelten die normalen Takte: in den ersten 2 h ab geplantem Beginn bzw. Aktivierung mindestens 30 min/h, anschließend `visit_floor_minutes` (Standard 15). Nur die Takte pausieren nachts und über `visit_floor_max_over` (Standard +0,5 K).
+
+Sensorfehler, Frostschutz, Aus, Heizperiode, Fenster/Erholung und Urlaub behalten Vorrang; Mindestlauf und Mindestpause gelten weiter. Sicherheitsunterbrechungen verlängern die Zeitfenster nicht. Ein erst verspätet begonnenes geplantes Anheizen erhält bei Besuchsbeginn die spontane Stunde. Bei Überschreiten der Temperaturgrenze wird für diesen Besuch kein neuer Anheizlauf gestartet. Anheizen zählt als Besuchslaufzeit und markiert den Heiztag als Besuchstag.
+
+Persistenz: `.storage/house_assistant.<entry_id>.heating`, zentral `visit` mit `active`, `activated_at`, `planned_start`, je Bereich unter `areas.<area_id>.runtime` die Felder `visit_warmup_started_at` und `visit_warmup_done`. Fehlt bei aktivem Besuch die Aktivierung, gilt der bekannte geplante Beginn, sonst jetzt. Besuchsende, Planwechsel oder Planlöschung setzen die Bereichsmerker zurück. Keine neue Einstellung; die KI soll diese Komfortläufe nicht gegenregeln.
+
 ## Heiztag-Entscheidung (Nachtlauf)
 
 Einmal pro Nacht (Uhrzeit einstellbar) wird entschieden, ob heute überhaupt geheizt wird.
