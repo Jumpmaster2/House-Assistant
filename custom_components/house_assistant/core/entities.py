@@ -22,6 +22,11 @@ if TYPE_CHECKING:
     from .vacation import HouseModule
 
 
+def device_info_as_dict(info: DeviceInfo) -> dict:
+    """Convert both dataclass and legacy TypedDict DeviceInfo to keywords."""
+    return info.as_dict() if hasattr(info, "as_dict") else dict(info)
+
+
 def house_device_info(entry_id: str) -> DeviceInfo:
     """The device of the house as a whole."""
     return DeviceInfo(

@@ -9,6 +9,7 @@ from homeassistant.const import Platform
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity import Entity
 
+from ..core.entities import device_info_as_dict
 from ..runtime import Module, register_module
 from .binary_sensor import (
     EveningClosed,
@@ -42,7 +43,8 @@ class ShutterModule(Module):
         self.engine = engine
         # Create the device of the module first so window devices can point to it by id.
         device = dr.async_get(self.hass).async_get_or_create(
-            config_entry_id=self.entry.entry_id, **global_device_info(self.entry.entry_id)
+            config_entry_id=self.entry.entry_id,
+            **device_info_as_dict(global_device_info(self.entry.entry_id)),
         )
         engine.global_device_id = device.id
         await engine.async_setup()
