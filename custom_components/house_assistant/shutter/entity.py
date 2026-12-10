@@ -47,17 +47,13 @@ class WindowEntity(CoordinatorEntity[ShutterEngine]):
         # the key stays in the unique id; the translation key is unique across all modules
         self._attr_translation_key = translation_key or key
         self._attr_unique_id = f"{window_id}_{key}"
-        device_info = DeviceInfo(
+        self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, window_id)},
             name=window.name,
             manufacturer=NAME,
             model="Window",
+            **({"via_device_id": engine.global_device_id} if engine.global_device_id else {}),
         )
-        # Reference the main device by its id; the identifier based
-        # ``via_device`` is deprecated and fails when HA re-adds the entity.
-        if engine.global_device_id:
-            device_info["via_device_id"] = engine.global_device_id
-        self._attr_device_info = device_info
 
     @property
     def window(self) -> Window:

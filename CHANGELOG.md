@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0b27 (2026-12-10)
+
+### Fixed
+
+- Device info for heating areas, windows and the module devices no longer uses mapping access on `DeviceInfo` (`keys()`, unpacking, item assignment). Removes the Home Assistant 2026.12 deprecation warnings at start-up, which would stop working in 2027.12. No change in behaviour.
+
 ## 1.0.0b26 (2026-12-03)
 
 ### Fixed

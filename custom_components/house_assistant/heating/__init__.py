@@ -13,6 +13,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
 
+from ..core.entities import device_info_as_dict
 from ..core.house import CONF_AREA
 from ..core.links import heating_changed
 from ..core.store import StoreRecovery, module_store, remove_module_store
@@ -66,7 +67,8 @@ class HeatingModule(Module):
         self.coordinator = coordinator
         # Create the device of the module first so room devices can point to it by id.
         device = dr.async_get(self.hass).async_get_or_create(
-            config_entry_id=self.entry.entry_id, **global_device_info(self.entry.entry_id)
+            config_entry_id=self.entry.entry_id,
+            **device_info_as_dict(global_device_info(self.entry.entry_id)),
         )
         coordinator.global_device_id = device.id
         await coordinator.async_start()

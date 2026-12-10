@@ -74,24 +74,22 @@ class AreaEntity(CoordinatorEntity[HeatingCoordinator]):
         # the key stays in the unique id; the translation key is unique across all modules
         self._attr_translation_key = translation_key or key
         self._attr_unique_id = f"{area_id}_{key}"
-        device_info = DeviceInfo(
+        # Only used when the device is created: prefer the room's area, then the sensor's.
+        suggested = room_area_name(coordinator.hass, area.cfg.get(CONF_AREA)) or (
+            sensor_area_name(coordinator.hass, area.cfg.get(CONF_TEMP_SENSOR))
+        )
+        self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, area_id)},
             name=area.name,
             manufacturer=NAME,
             model="Heating area" if area.has_circuit else "Ventilation area",
+            **(
+                {"via_device_id": coordinator.global_device_id}
+                if coordinator.global_device_id
+                else {}
+            ),
+            **({"suggested_area": suggested} if suggested else {}),
         )
-        # Reference the main device by its id; the identifier based
-        # ``via_device`` is deprecated and fails when HA itself re-adds the
-        # entity (e.g. after renaming its entity id).
-        if coordinator.global_device_id:
-            device_info["via_device_id"] = coordinator.global_device_id
-        # only used when the device is created: the area of the room (kept in step by
-        # the module), else the one of its temperature sensor
-        if suggested := room_area_name(coordinator.hass, area.cfg.get(CONF_AREA)) or (
-            sensor_area_name(coordinator.hass, area.cfg.get(CONF_TEMP_SENSOR))
-        ):
-            device_info["suggested_area"] = suggested
-        self._attr_device_info = device_info
 
     @property
     def area(self) -> Area:
