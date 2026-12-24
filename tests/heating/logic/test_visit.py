@@ -104,19 +104,41 @@ def test_pulse_never_overrides_protection() -> None:
         decision = step(_input(**changes), PARAMS, SETTINGS, LEARNED, AreaRuntime())
         assert not decision.want_on
         assert decision.status == status
-    # an open window holds a circuit that is off
     decision = step(_input(window_open=True), PARAMS, SETTINGS, LEARNED, AreaRuntime())
-    assert not decision.want_on
-    assert decision.status == AreaStatus.WINDOW_OPEN
-    # airing long enough pauses, the recovery after it as well
+    assert decision.want_on
+    assert decision.status == AreaStatus.VISIT_FLOOR
+
+
+@pytest.mark.parametrize("mode", ["open", "paused", "short", "long"])
+@pytest.mark.parametrize("warmup", [True, False])
+def test_visit_heat_during_airing(mode: str, warmup: bool) -> None:
     rt = AreaRuntime()
-    params = ControlParams(window_delay_min=5)
-    for minute in range(6):
-        step(_input(now=NOW + minute * 60, window_open=True), params, SETTINGS, LEARNED, rt)
-    assert rt.window_paused
-    decision = step(_input(now=NOW + 420), params, SETTINGS, LEARNED, rt)
+    changes = {"temp": 20.5, "visit_warmup": warmup}
+    if mode in ("open", "paused"):
+        changes["window_open"] = True
+        if mode == "paused":
+            rt.window_open_since = NOW - 3600
+    else:
+        rt.recovery_until = NOW + 1800
+        rt.short_recovery = mode == "short"
+    decision = step(_input(**changes), PARAMS, SETTINGS, LEARNED, rt)
+    assert decision.want_on
+    assert decision.status == (AreaStatus.VISIT_WARMUP if warmup else AreaStatus.VISIT_FLOOR)
+
+
+@pytest.mark.parametrize("mode", ["paused", "short", "long"])
+def test_no_pulse_keeps_window_status(mode: str) -> None:
+    rt = AreaRuntime()
+    changes = {"floor_minutes": 0, "temp": 20.5}
+    if mode == "paused":
+        rt.window_open_since = NOW - 3600
+        changes["window_open"] = True
+    else:
+        rt.recovery_until = NOW + 1800
+        rt.short_recovery = mode == "short"
+    decision = step(_input(**changes), PARAMS, SETTINGS, LEARNED, rt)
     assert not decision.want_on
-    assert decision.status == AreaStatus.RECOVERY
+    assert decision.status == (AreaStatus.WINDOW_OPEN if mode == "paused" else AreaStatus.RECOVERY)
 
 
 def test_frost_protection_stays() -> None:
@@ -184,7 +206,6 @@ def test_visit_warmup_preserves_safety_priority() -> None:
         ({"temp": 5.0, "hvac_on": False}, AreaStatus.FROST_PROTECTION, True),
         ({"hvac_on": False}, AreaStatus.OFF, False),
         ({"season_active": False}, AreaStatus.OUT_OF_SEASON, False),
-        ({"window_open": True}, AreaStatus.WINDOW_OPEN, False),
         ({"vacation": True}, AreaStatus.VACATION, False),
     )
     for changes, status, want_on in cases:
@@ -193,10 +214,6 @@ def test_visit_warmup_preserves_safety_priority() -> None:
         )
         assert decision.status == status
         assert decision.want_on == want_on
-    rt = AreaRuntime(recovery_until=NOW + 1000, temp_before_open=24.0)
-    decision = step(_input(visit_warmup=True), PARAMS, SETTINGS, LEARNED, rt)
-    assert decision.status == AreaStatus.RECOVERY
-    assert not decision.want_on
 
 
 def test_visit_state_activation_plan_and_restart() -> None:

@@ -319,7 +319,7 @@ class Area:
     check: dict[str, float]
     temp: float | None = None
     humidity: float | None = None
-    window_open: bool = False  # own window or draft: the controller pauses either way
+    window_open: bool = False  # own window or draft
     own_window_open: bool = False
     opening: float = 0.0  # relative opening area of the own windows open now
     suggested_window: str | None = None  # window to open for the suggested airing
@@ -2058,6 +2058,11 @@ class HeatingCoordinator(DataUpdateCoordinator[int]):
         if not area.switch_available:
             area.status = AreaStatus.ACTUATOR_UNAVAILABLE
         self._handle_events(area, ts, window_open_since, temp_before)
+        if area.visit and area.visit_role == VISIT_WARM_FLOOR:
+            # Visit floor heat runs despite open windows, so airings during it teach
+            # nothing about the recovery.
+            area.learner.track_airing = None
+            area.learner.track_recovery = None
 
         # Observe disturbances before a switch callback can finish an event.
         area.learner.add_sample(self._learning_sample(area, ts))
@@ -2115,7 +2120,7 @@ class HeatingCoordinator(DataUpdateCoordinator[int]):
                     temp=area.temp,
                     expected_s=area.learned_values.recovery_s,
                 )
-            elif event == "window_pause":
+            elif event == "window_pause" and not area.decision.want_on:
                 self._log("window_pause", area)
             elif event == "recovery_start" and area.runtime.recovery_until:
                 until = dt_util.as_local(dt_util.utc_from_timestamp(area.runtime.recovery_until))

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0b28 (2026-12-24)
+
+### Fixed
+
+- Visit floor warmup and pulses continue during open windows, drafts and recovery; airings during visit floor heating are excluded from recovery learning.
+
 ## 1.0.0b27 (2026-12-10)
 
 ### Fixed
