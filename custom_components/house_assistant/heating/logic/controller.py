@@ -474,13 +474,9 @@ def step(
         return ControlDecision(False, AreaStatus.OFF, may_switch)
     if not data.season_active:
         return ControlDecision(False, AreaStatus.OUT_OF_SEASON, may_switch)
-    if rt.window_paused:
-        return ControlDecision(False, AreaStatus.WINDOW_OPEN, may_switch)
     # Short airing: a window open shorter than the window delay, or the short recovery
     # after it, must not switch the circuit on. A running circuit keeps its normal logic.
     hold = data.window_open or (recovering and rt.short_recovery)
-    if recovering and not rt.short_recovery:
-        return ControlDecision(False, AreaStatus.RECOVERY, may_switch)
 
     warmup = (
         data.visit
@@ -488,6 +484,11 @@ def step(
         and not data.vacation
         and data.temp <= data.target + VISIT_WARMUP_MAX_OVER + EPS
     )
+    blocked = rt.window_paused or (recovering and not rt.short_recovery)
+    visit_pulse = not data.vacation and floor_pulse(data)
+    if blocked and not warmup and not visit_pulse:
+        status = AreaStatus.WINDOW_OPEN if rt.window_paused else AreaStatus.RECOVERY
+        return ControlDecision(False, status, may_switch)
     if not data.heating_day and not warmup:
         _update_emergency(data, params, settings, learned, rt)
         if not rt.emergency_active:
@@ -498,25 +499,25 @@ def step(
     want, predicted, peak = thermostat(
         data, params, control_learned, rt.carry_peak, settings.force_on_below
     )
-    pulse = not want and not warmup and not data.vacation and floor_pulse(data)
+    pulse = not warmup and visit_pulse and (not want or blocked or (hold and not data.switch_on))
     want = want or warmup or pulse
     if data.switch_on:
         # Carry only the own circuit's residual heat; external sources are read
         # afresh each tick and must not survive their switch-off in carry_peak.
         rt.last_peak = round(data.temp + learned.overshoot_k * params.overshoot_factor, 2)
-    if hold and want and not data.switch_on:
+    if hold and want and not data.switch_on and not (warmup or pulse):
         status = AreaStatus.WINDOW_OPEN if data.window_open else AreaStatus.RECOVERY
         return ControlDecision(False, status, may_switch, predicted, peak)
     if warmup:
         status = AreaStatus.VISIT_WARMUP
+    elif pulse:
+        status = AreaStatus.VISIT_FLOOR
     elif not data.heating_day:
         status = AreaStatus.EMERGENCY
     elif data.preheat:
         status = AreaStatus.PREHEAT
     elif data.vacation:
         status = AreaStatus.VACATION
-    elif pulse:
-        status = AreaStatus.VISIT_FLOOR
     elif data.visit and not want:
         status = AreaStatus.VISIT
     else:

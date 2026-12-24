@@ -1,3 +1,4 @@
 pytest-homeassistant-custom-component
 anthropic==0.125.0
 PyTurboJPEG
+habluetooth==7.1.2

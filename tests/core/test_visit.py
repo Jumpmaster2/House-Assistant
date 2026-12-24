@@ -45,7 +45,27 @@ def _room(sub_id: str, name: str, **data: Any) -> ConfigSubentryData:
     )
 
 
-def _entry(living: dict[str, Any] | None = None, kids: dict[str, Any] | None = None):
+def _window(room: str) -> ConfigSubentryData:
+    return ConfigSubentryData(
+        data={
+            "name": room + " window",
+            "room": room,
+            "size": "medium",
+            "wall": "front",
+            "window_sensors": [f"binary_sensor.{room}_window"],
+        },
+        subentry_id=room + "_window",
+        subentry_type="window",
+        title=room + " window",
+        unique_id=None,
+    )
+
+
+def _entry(
+    living: dict[str, Any] | None = None,
+    kids: dict[str, Any] | None = None,
+    windows: tuple[str, ...] = (),
+):
     return MockConfigEntry(
         domain=DOMAIN,
         title="House Assistant",
@@ -58,6 +78,7 @@ def _entry(living: dict[str, Any] | None = None, kids: dict[str, Any] | None = N
             _room("living", "Living room", visit_role="warm_floor", **(living or {})),
             _room("kids", "Kids room", visit_role="reduce", **(kids or {})),
             _room("bath", "Bath"),
+            *[_window(room) for room in windows],
         ],
     )
 
@@ -486,3 +507,55 @@ async def test_vacation_interrupts_evidence_of_planned_warmup(hass: HomeAssistan
     assert not room.decision.want_on
     assert room.runtime.visit_warmup_started_at is None
     assert not room.runtime.visit_warmup_done
+
+
+async def test_planned_warmup_with_open_window(hass: HomeAssistant, freezer) -> None:
+    freezer.move_to(DAY)
+    hass.states.async_set("binary_sensor.living_window", "on")
+    logbook = async_capture_events(hass, EVENT_LOGBOOK)
+    entry = _entry(windows=("living",))
+    await _setup(hass, entry, temp=21.8)
+    c = _coordinator(entry)
+    start = dt_util.utcnow() + timedelta(hours=2)
+    await hass.services.async_call(
+        "datetime", "set_value", {"entity_id": START, "datetime": start}, blocking=True
+    )
+    room = c.areas["living"]
+    for minute in range(60):
+        freezer.move_to(start - timedelta(hours=1) + timedelta(minutes=minute))
+        await c.async_refresh()
+        assert room.window_open
+        assert room.status == AreaStatus.VISIT_WARMUP
+        assert room.decision.want_on
+    await _advance(hass, freezer, timedelta(minutes=1))
+    await c.async_refresh()
+    assert c.visit
+    assert room.runtime.visit_warmup_done
+    assert room.learner.track_airing is None
+    assert room.learner.track_recovery is None
+    assert not any(
+        "window" in e.data.get("message", "").lower()
+        and "paus" in e.data.get("message", "").lower()
+        for e in logbook
+    )
+
+
+async def test_reduce_room_stays_blocked_by_open_window(hass: HomeAssistant, freezer) -> None:
+    freezer.move_to(DAY)
+    hass.states.async_set("binary_sensor.kids_window", "on")
+    entry = _entry(windows=("kids",))
+    await _setup(hass, entry, temp=18.0)
+    c = _coordinator(entry)
+    start = dt_util.utcnow() + timedelta(hours=2)
+    await hass.services.async_call(
+        "datetime", "set_value", {"entity_id": START, "datetime": start}, blocking=True
+    )
+    await _advance(hass, freezer, timedelta(hours=2))
+    for _minute in range(20):
+        freezer.tick(timedelta(minutes=1))
+        await c.async_refresh()
+    room = c.areas["kids"]
+    assert room.visit and room.window_open
+    assert room.temp < room.effective_target
+    assert room.status == AreaStatus.WINDOW_OPEN
+    assert not room.decision.want_on
